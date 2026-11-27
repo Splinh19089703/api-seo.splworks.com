@@ -369,29 +369,78 @@ class AiService {
   /**
    * Smart Image Provider Chain (A2)
    * Determines provider order based on imageRouting setting.
-   * "auto-best" → prioritize quality (Gemini Imagen → OpenAI → OpenRouter)
+   * Supports: "auto-best", "muse", "auto-free", "google-search", "gemini", "openrouter", "openai", "omnirouter"
    */
   _getImageProviderChain(settings, apiKeys) {
     const routing = settings?.aiProvider?.imageRouting;
+    const hasKey = (p) => apiKeys.some(k => (p === "omnirouter" ? (k.provider === "omnirouter" || k.provider === "ninerouter") : k.provider === p) && k.active);
 
     if (routing === "google-search") {
       return ["google-search"];
     }
 
-    if (routing === "auto-best") {
+    // "muse": Prioritize Meta Muse Image via OpenRouter, fallback to Gemini Free
+    if (routing === "muse") {
       const chain = [];
-      if (apiKeys.some(k => k.provider === "gemini" && k.active)) chain.push("gemini");
-      if (apiKeys.some(k => k.provider === "openai" && k.active)) chain.push("openai");
-      if (apiKeys.some(k => k.provider === "openrouter" && k.active)) chain.push("openrouter");
+      if (hasKey("openrouter")) chain.push("openrouter");
+      if (hasKey("gemini")) chain.push("gemini");
+      if (hasKey("omnirouter")) chain.push("omnirouter");
+      return chain.length > 0 ? chain : ["openrouter", "gemini"];
+    }
+
+    // "auto-free": Prioritize 100% Free AI tiers (Gemini Native/Imagen -> 9Router/OmniRouter -> CC0/Pollinations)
+    if (routing === "auto-free") {
+      const chain = [];
+      if (hasKey("gemini")) chain.push("gemini");
+      if (hasKey("omnirouter")) chain.push("omnirouter");
+      if (hasKey("openrouter")) {
+        const orModel = settings?.aiProvider?.openrouter?.thumbnailImageModel || settings?.aiProvider?.openrouter?.imageModel || "";
+        if (orModel.includes(":free")) chain.push("openrouter");
+      }
+      return chain.length > 0 ? chain : ["gemini", "omnirouter"];
+    }
+
+    // "auto-best": Gemini Image (Free & Fast) -> OpenRouter (Meta Muse $0.01) -> OpenAI -> OmniRouter
+    if (routing === "auto-best" || !routing) {
+      const chain = [];
+      if (hasKey("gemini")) chain.push("gemini");
+      if (hasKey("openrouter")) chain.push("openrouter");
+      if (hasKey("openai")) chain.push("openai");
+      if (hasKey("omnirouter")) chain.push("omnirouter");
       if (chain.length > 0) return chain;
     }
 
-    if (["gemini", "openai", "openrouter"].includes(routing)) {
-      return [routing];
+    if (["gemini", "openai", "openrouter", "omnirouter", "ninerouter"].includes(routing)) {
+      return [routing === "ninerouter" ? "omnirouter" : routing];
     }
 
-    // Default: try all in quality order
-    return ["gemini", "openai", "openrouter"];
+    return ["gemini", "openrouter", "openai"];
+  }
+
+  /**
+   * Pick target H2 sections for section image generation based on settings.aiProvider.sectionImageCount (default: 1)
+   * Default 1 image places the illustration at the central H2 so it complements the top Thumbnail cleanly.
+   */
+  selectTargetSections(items = [], settings = null) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const configured = parseInt(settings?.aiProvider?.sectionImageCount, 10);
+    const count = Number.isFinite(configured) && configured >= 1 ? Math.min(configured, 4) : 1;
+
+    if (items.length <= count) return items;
+    if (count === 1) {
+      const midIdx = Math.floor(items.length / 2);
+      return [items[midIdx]];
+    }
+    if (count === 2) {
+      const firstIdx = Math.min(1, items.length - 2);
+      const secondIdx = items.length - 1;
+      return firstIdx === secondIdx ? items.slice(0, 2) : [items[firstIdx], items[secondIdx]];
+    }
+    if (count === 3) {
+      const midIdx = Math.floor(items.length / 2);
+      return [items[0], items[midIdx], items[items.length - 1]];
+    }
+    return items.slice(0, count);
   }
 
   /**
@@ -499,7 +548,8 @@ class AiService {
       "123rf.com", "depositphotos.com", "dreamstime.com", "bigstockphoto.com",
       "vecteezy.com", "pngtree.com", "lovepik.com", "pikbest.com", "freepik.com",
       "canstockphoto.com", "envato.com", "graphicriver.net", "ftcdn.net",
-      "lookaside.fbsbx.com", "tiktokcdn.com", "pinterest.com", "pinimg.com"
+      "lookaside.fbsbx.com", "tiktokcdn.com", "pinterest.com", "pinimg.com",
+      "bluerabike", "bluera", "aiebike", "dailynew"
     ];
     if (blockedDomains.some(d => lower.includes(d))) return false;
 
@@ -1160,157 +1210,248 @@ class AiService {
     const width = options.width || 1200;
     const height = options.height || 630;
     const apiKeys = options.apiKeys || [];
-    const imageType = options.imageType || 'thumbnail'; // 'thumbnail' or 'section'
+    const imageType = options.imageType || "thumbnail"; // 'thumbnail' or 'section'
+    const filePrefix = imageType === "section" ? "section" : "thumb";
+    const routingMode = settings?.aiProvider?.imageRouting || "auto-best";
     const errors = [];
 
     const ratio = width / height;
     let aspectRatio = "16:9";
     if (ratio < 0.8) aspectRatio = "9:16";
     else if (ratio < 1.1) aspectRatio = "1:1";
-    else if (ratio < 1.4) aspectRatio = "4:3";
+    else if (ratio < 1.45) aspectRatio = "4:3";
 
-    // Helper: get the right image model from settings based on imageType
-    const getImageModel = (provider) => {
-      const cfg = settings?.aiProvider?.[provider];
-      if (!cfg) return null;
-      // Support separate thumbnail/section models
-      if (imageType === 'section' && cfg.sectionImageModel) return cfg.sectionImageModel;
-      if (imageType === 'thumbnail' && cfg.thumbnailImageModel) return cfg.thumbnailImageModel;
-      return cfg.imageModel; // fallback to generic imageModel
+    // Persist base64 OR temporary signed CDN URLs (OpenRouter Muse / OpenAI / 9Router) to local /api/uploads/images/
+    const persistGeneratedImage = async (urlOrDataUri, prefix = filePrefix) => {
+      if (!urlOrDataUri || typeof urlOrDataUri !== "string") return null;
+      if (urlOrDataUri.startsWith("data:image")) {
+        return imageStore.normalizeImageUrl(urlOrDataUri, prefix);
+      }
+      if (/^https?:\/\//i.test(urlOrDataUri)) {
+        try {
+          const resp = await axios.get(urlOrDataUri, {
+            timeout: 30000,
+            responseType: "arraybuffer",
+            maxContentLength: 15 * 1024 * 1024,
+            maxRedirects: 5,
+            headers: {
+              "User-Agent": "SPLSEO/2.0 (https://seo.splworks.com)",
+              "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            },
+          });
+          const contentType = (resp.headers["content-type"] || "image/png").split(";")[0].trim().toLowerCase();
+          if (contentType.startsWith("image/") && resp.data?.byteLength > 2048) {
+            const b64 = Buffer.from(resp.data).toString("base64");
+            return imageStore.normalizeImageUrl(`data:${contentType};base64,${b64}`, prefix);
+          }
+        } catch (dlErr) {
+          console.warn(`[AI-Image] Could not persist remote URL locally (${dlErr.message}), returning direct URL.`);
+        }
+        return urlOrDataUri;
+      }
+      // Raw base64 fallback
+      if (/^[A-Za-z0-9+/=\s]+$/.test(urlOrDataUri.substring(0, 120)) && urlOrDataUri.length > 500) {
+        return imageStore.normalizeImageUrl(`data:image/png;base64,${urlOrDataUri.replace(/\s+/g, "")}`, prefix);
+      }
+      return urlOrDataUri;
     };
+
+    const markImageSuccess = (key, provider, model) => {
+      this.lastUsedImageProvider = provider;
+      this.lastUsedImageModel = model;
+      if (options && typeof options === "object") {
+        options.usedImageProvider = provider;
+        options.usedImageModel = model;
+      }
+      if (key?._isSharedPool && (key._forUserId || options?.userId)) {
+        try {
+          const { consumeCredits } = require("../middleware/ai-credit-tracker");
+          consumeCredits(key._forUserId || options.userId, "image").catch(() => {});
+        } catch {}
+      }
+    };
+
+    // Helper: get the right image model from settings based on imageType, sanitizing legacy text-only models
+    const getImageModel = (provider) => {
+      const cfg = settings?.aiProvider?.[provider] || {};
+      let raw =
+        (imageType === "section" && cfg.sectionImageModel) ||
+        (imageType === "thumbnail" && cfg.thumbnailImageModel) ||
+        cfg.imageModel ||
+        "";
+      raw = String(raw).trim();
+
+      if (provider === "gemini") {
+        // Ignore text-only Gemini models accidentally saved in imageModel (e.g., "gemini-2.5-flash")
+        if (!raw || (/^gemini-/i.test(raw) && !/image|imagen/i.test(raw))) {
+          return "gemini-2.5-flash-image";
+        }
+        return raw;
+      }
+
+      if (provider === "openrouter") {
+        if (routingMode === "muse") {
+          return raw.toLowerCase().includes("muse") ? raw : "meta/muse-image";
+        }
+        const invalidOrDeprecated = new Set([
+          "",
+          "google/gemini-2.0-flash-exp:free",
+          "google/gemini-2.5-flash",
+          "google/gemini-2.5-flash-preview",
+          "google/gemini-2.5-flash-preview-image",
+          "google/gemini-3-flash-preview",
+        ]);
+        if (invalidOrDeprecated.has(raw)) {
+          return "meta/muse-image";
+        }
+        return raw;
+      }
+
+      if (provider === "omnirouter" || provider === "ninerouter") {
+        return raw || process.env.OMNIROUTER_IMAGE_MODEL || "openrouter/google/gemini-3.1-flash-image-preview";
+      }
+
+      return raw || null;
+    };
+
     // Smart Image Routing: determine which AI providers to try (A2)
     const imageChain = options.preferRealImages ? ["google-search"] : this._getImageProviderChain(settings, apiKeys);
-    console.log(`[AI-Image] Image routing: [${imageChain.join(" → ")}] | type: ${imageType}`);
-    const shouldTryProvider = (p) => imageChain.includes(p);
+    console.log(`[AI-Image] Image routing (${routingMode}): [${imageChain.join(" → ")}] | type: ${imageType} (${aspectRatio})`);
 
-    // ===== 1. Try GEMINI Image Generation =====
-    const geminiKeys = apiKeys.filter(k => k.provider === "gemini" && k.active);
-    if (shouldTryProvider("gemini") && geminiKeys.length > 0) {
-      const geminiKey = this._selectKeyRoundRobin(geminiKeys, 'gemini', 'image');
-      if (geminiKey) {
-        const imageModel = getImageModel('gemini') || "imagen-4.0-fast-generate-001";
+    for (const provider of imageChain) {
+      if (provider === "google-search") break;
 
-        // Helper: detect if model is a Gemini native image model (NOT a text-only model)
-        const isGeminiNativeImage = (model) => {
-          // Explicit image model patterns
-          if (model.includes('image-generation')) return true; // gemini-2.0-flash-preview-image-generation
-          if (model.includes('flash-image')) return true;      // gemini-2.5-flash-image (if exists)
-          if (model.includes('image-preview')) return true;    // gemini-*-image-preview
-          // EXCLUDE text-only gemini models (gemini-2.5-flash, gemini-2.5-pro, etc.)
-          // A gemini model is only "native image" if it has an image-related suffix
-          return false;
-        };
+      // ===== 1. GEMINI Image Generation (Free Tier Nano Banana + Imagen 4.0) =====
+      if (provider === "gemini") {
+        const geminiKeys = apiKeys.filter(k => k.provider === "gemini" && k.active);
+        const geminiKey = this._selectKeyRoundRobin(geminiKeys, "gemini", "image");
+        if (!geminiKey) continue;
 
-        // 1a. Gemini Native Image — models that support responseModalities: ['IMAGE']
+        const imageModel = getImageModel("gemini");
+        const isGeminiNativeImage = (m) =>
+          m.includes("image-generation") || m.includes("flash-image") || m.includes("image-preview");
+
+        let triedNative = false;
+        // 1a. Gemini Native Image (gemini-2.5-flash-image / gemini-3.1-flash-image-preview)
         if (isGeminiNativeImage(imageModel)) {
+          triedNative = true;
           try {
             console.log(`[AI-Image] Trying Gemini Native Image (${imageModel})...`);
             const resp = await axios.post(
               `https://generativelanguage.googleapis.com/v1beta/models/${imageModel}:generateContent?key=${geminiKey.apiKey}`,
               {
-                contents: [{ parts: [{ text: `Generate a high-quality image: ${prompt}` }] }],
+                contents: [
+                  {
+                    parts: [
+                      {
+                        text: `Generate a single crisp, photorealistic editorial image (${aspectRatio} landscape composition, no text, no watermark): ${prompt}`,
+                      },
+                    ],
+                  },
+                ],
                 generationConfig: {
                   responseModalities: ["IMAGE", "TEXT"],
                 },
               },
-              { timeout: 120000 },
+              { timeout: 90000 },
             );
 
-            // Extract image from response parts
             const parts = resp.data?.candidates?.[0]?.content?.parts || [];
             for (const part of parts) {
               if (part.inlineData?.data) {
                 const mimeType = part.inlineData.mimeType || "image/png";
-                console.log(`[AI-Image] Gemini Native Image success (${imageModel})`);
-                return imageStore.normalizeImageUrl(`data:${mimeType};base64,${part.inlineData.data}`, 'thumb');
+                const savedUrl = await persistGeneratedImage(`data:${mimeType};base64,${part.inlineData.data}`);
+                markImageSuccess(geminiKey, "gemini", imageModel);
+                console.log(`[AI-Image] ✅ Gemini Native Image success (${imageModel}) → ${savedUrl}`);
+                return savedUrl;
               }
             }
-            console.warn(`[AI-Image] Gemini Native Image returned no image data`);
+            errors.push(`Gemini Native (${imageModel}): No inline image returned`);
+            console.warn(`[AI-Image] Gemini Native Image returned no image data, falling back to Imagen...`);
           } catch (e) {
-            await this._handleKeyError(geminiKey, e, 'gemini');
+            await this._handleKeyError(geminiKey, e, "gemini");
             const errMsg = e.response?.data?.error?.message || e.message;
             errors.push(`Gemini Native (${imageModel}): ${errMsg}`);
             console.error(`[AI-Image] Gemini Native Image failed:`, errMsg);
           }
         }
 
-        // 1b. Gemini Imagen (imagen-*) — uses generateImages API
-        if (imageModel.startsWith('imagen') || errors.length > 0) {
-          const imagenModel = imageModel.startsWith('imagen') ? imageModel : 'imagen-4.0-fast-generate-001';
+        // 1b. Gemini Imagen (imagen-4.0-fast-generate-001)
+        if (imageModel.startsWith("imagen") || triedNative) {
+          const imagenModel = imageModel.startsWith("imagen") ? imageModel : "imagen-4.0-fast-generate-001";
           try {
             console.log(`[AI-Image] Trying Gemini Imagen (${imagenModel})...`);
-
-          // Try the generateImages endpoint first (works with API keys)
-          const resp = await axios.post(
-            `https://generativelanguage.googleapis.com/v1beta/models/${imagenModel}:generateImages?key=${geminiKey.apiKey}`,
-            {
-              prompt: prompt.substring(0, 1000),
-              config: {
-                numberOfImages: 1,
-                aspectRatio,
-                outputOptions: { mimeType: "image/png" },
-              },
-            },
-            { timeout: 90000 },
-          );
-
-          // Check generateImages response format
-          const generated = resp.data?.generatedImages?.[0];
-          if (generated?.image?.imageBytes) {
-            console.log(`[AI-Image] Gemini Imagen success via generateImages (${imagenModel})`);
-            return imageStore.normalizeImageUrl(`data:image/png;base64,${generated.image.imageBytes}`, 'thumb');
-          }
-
-          // Fallback: check predict-style response
-          if (resp.data?.predictions?.[0]?.bytesBase64Encoded) {
-            const mimeType = resp.data.predictions[0].mimeType || "image/png";
-            console.log(`[AI-Image] Gemini Imagen success via predict (${imagenModel})`);
-            return imageStore.normalizeImageUrl(`data:${mimeType};base64,${resp.data.predictions[0].bytesBase64Encoded}`, 'thumb');
-          }
-        } catch (e) {
-          await this._handleKeyError(geminiKey, e, 'gemini');
-          const errMsg = e.response?.data?.error?.message || e.message;
-          errors.push(`Gemini Imagen (${imagenModel}): ${errMsg}`);
-          console.error(`[AI-Image] Gemini Imagen failed:`, errMsg);
-
-          // Also try the predict endpoint as fallback (for Vertex AI setups)
-          if (!errMsg.includes('not found')) {
-            try {
-              console.log(`[AI-Image] Retrying Imagen with predict endpoint...`);
-              const resp2 = await axios.post(
-                `https://generativelanguage.googleapis.com/v1beta/models/${imagenModel}:predict?key=${geminiKey.apiKey}`,
-                {
-                  instances: [{ prompt: prompt.substring(0, 1000) }],
-                  parameters: { sampleCount: 1, aspectRatio },
+            const resp = await axios.post(
+              `https://generativelanguage.googleapis.com/v1beta/models/${imagenModel}:generateImages?key=${geminiKey.apiKey}`,
+              {
+                prompt: prompt.substring(0, 1000),
+                config: {
+                  numberOfImages: 1,
+                  aspectRatio,
+                  outputOptions: { mimeType: "image/png" },
                 },
-                { timeout: 90000 },
-              );
-              if (resp2.data?.predictions?.[0]?.bytesBase64Encoded) {
-                const mimeType = resp2.data.predictions[0].mimeType || "image/png";
-                console.log(`[AI-Image] Gemini Imagen predict success (${imagenModel})`);
-                return imageStore.normalizeImageUrl(`data:${mimeType};base64,${resp2.data.predictions[0].bytesBase64Encoded}`, 'thumb');
+              },
+              { timeout: 90000 },
+            );
+
+            const generated = resp.data?.generatedImages?.[0];
+            if (generated?.image?.imageBytes) {
+              const savedUrl = await persistGeneratedImage(`data:image/png;base64,${generated.image.imageBytes}`);
+              markImageSuccess(geminiKey, "gemini", imagenModel);
+              console.log(`[AI-Image] ✅ Gemini Imagen success (${imagenModel}) → ${savedUrl}`);
+              return savedUrl;
+            }
+            if (resp.data?.predictions?.[0]?.bytesBase64Encoded) {
+              const mimeType = resp.data.predictions[0].mimeType || "image/png";
+              const savedUrl = await persistGeneratedImage(`data:${mimeType};base64,${resp.data.predictions[0].bytesBase64Encoded}`);
+              markImageSuccess(geminiKey, "gemini", imagenModel);
+              console.log(`[AI-Image] ✅ Gemini Imagen success via predict (${imagenModel}) → ${savedUrl}`);
+              return savedUrl;
+            }
+          } catch (e) {
+            await this._handleKeyError(geminiKey, e, "gemini");
+            const errMsg = e.response?.data?.error?.message || e.message;
+            errors.push(`Gemini Imagen (${imagenModel}): ${errMsg}`);
+            console.error(`[AI-Image] Gemini Imagen failed:`, errMsg);
+
+            if (!errMsg.includes("not found")) {
+              try {
+                const resp2 = await axios.post(
+                  `https://generativelanguage.googleapis.com/v1beta/models/${imagenModel}:predict?key=${geminiKey.apiKey}`,
+                  {
+                    instances: [{ prompt: prompt.substring(0, 1000) }],
+                    parameters: { sampleCount: 1, aspectRatio },
+                  },
+                  { timeout: 90000 },
+                );
+                if (resp2.data?.predictions?.[0]?.bytesBase64Encoded) {
+                  const mimeType = resp2.data.predictions[0].mimeType || "image/png";
+                  const savedUrl = await persistGeneratedImage(`data:${mimeType};base64,${resp2.data.predictions[0].bytesBase64Encoded}`);
+                  markImageSuccess(geminiKey, "gemini", imagenModel);
+                  console.log(`[AI-Image] ✅ Gemini Imagen predict success (${imagenModel}) → ${savedUrl}`);
+                  return savedUrl;
+                }
+              } catch (e2) {
+                await this._handleKeyError(geminiKey, e2, "gemini");
+                const errMsg2 = e2.response?.data?.error?.message || e2.message;
+                errors.push(`Gemini Imagen predict (${imagenModel}): ${errMsg2}`);
               }
-            } catch (e2) {
-              await this._handleKeyError(geminiKey, e2, 'gemini');
-              const errMsg2 = e2.response?.data?.error?.message || e2.message;
-              errors.push(`Gemini Imagen predict (${imagenModel}): ${errMsg2}`);
-              console.error(`[AI-Image] Gemini Imagen predict also failed:`, errMsg2);
             }
           }
         }
       }
-    }
-  }
 
-    // ===== 2. Try OPENAI Image Generation =====
-    const openaiKeys = apiKeys.filter(k => k.provider === "openai" && k.active);
-    if (shouldTryProvider("openai") && openaiKeys.length > 0) {
-      const openaiKey = this._selectKeyRoundRobin(openaiKeys, 'openai', 'image');
-      if (openaiKey) {
-        const imageModel = getImageModel('openai') || "gpt-image-1";
+      // ===== 2. OPENAI Image Generation =====
+      if (provider === "openai") {
+        const openaiKeys = apiKeys.filter(k => k.provider === "openai" && k.active);
+        const openaiKey = this._selectKeyRoundRobin(openaiKeys, "openai", "image");
+        if (!openaiKey) continue;
 
-        // 2a. GPT Image 1 / 1.5 / 1-mini (new OpenAI Images API)
-        if (imageModel.startsWith('gpt-image')) {
+        const imageModel = getImageModel("openai") || "gpt-image-1";
+        let triedGptImage = false;
+
+        if (imageModel.startsWith("gpt-image")) {
+          triedGptImage = true;
           try {
             console.log(`[AI-Image] Trying OpenAI GPT Image (${imageModel})...`);
             const size = width > height ? "1536x1024" : width < height ? "1024x1536" : "1024x1024";
@@ -1321,7 +1462,7 @@ class AiService {
                 prompt: prompt.substring(0, 4000),
                 n: 1,
                 size,
-                quality: imageModel.includes('mini') ? "low" : "high",
+                quality: imageModel.includes("mini") ? "low" : "high",
               },
               {
                 headers: { Authorization: `Bearer ${openaiKey.apiKey}` },
@@ -1330,31 +1471,31 @@ class AiService {
             );
 
             const imgData = resp.data?.data?.[0];
-            if (imgData) {
-              // GPT Image returns b64_json by default
-              if (imgData.b64_json) {
-                console.log(`[AI-Image] OpenAI GPT Image success (${imageModel}, base64)`);
-                return imageStore.normalizeImageUrl(`data:image/png;base64,${imgData.b64_json}`, 'thumb');
-              }
-              if (imgData.url) {
-                console.log(`[AI-Image] OpenAI GPT Image success (${imageModel}, url)`);
-                return imgData.url;
-              }
+            if (imgData?.b64_json) {
+              const savedUrl = await persistGeneratedImage(`data:image/png;base64,${imgData.b64_json}`);
+              markImageSuccess(openaiKey, "openai", imageModel);
+              console.log(`[AI-Image] ✅ OpenAI GPT Image success (${imageModel}) → ${savedUrl}`);
+              return savedUrl;
+            }
+            if (imgData?.url) {
+              const savedUrl = await persistGeneratedImage(imgData.url);
+              markImageSuccess(openaiKey, "openai", imageModel);
+              console.log(`[AI-Image] ✅ OpenAI GPT Image success (${imageModel}) → ${savedUrl}`);
+              return savedUrl;
             }
           } catch (e) {
-            await this._handleKeyError(openaiKey, e, 'openai');
+            await this._handleKeyError(openaiKey, e, "openai");
             const errMsg = e.response?.data?.error?.message || e.message;
             errors.push(`OpenAI GPT Image (${imageModel}): ${errMsg}`);
             console.error(`[AI-Image] OpenAI GPT Image failed:`, errMsg);
           }
         }
 
-        // 2b. DALL-E 3 / 2 (legacy)
-        if (imageModel.startsWith('dall-e') || (!imageModel.startsWith('gpt-image') && errors.length > 0)) {
-          const dalleModel = imageModel.startsWith('dall-e') ? imageModel : 'dall-e-3';
+        if (imageModel.startsWith("dall-e") || triedGptImage) {
+          const dalleModel = imageModel.startsWith("dall-e") ? imageModel : "dall-e-3";
           try {
             console.log(`[AI-Image] Trying OpenAI ${dalleModel}...`);
-            const size = dalleModel === 'dall-e-3'
+            const size = dalleModel === "dall-e-3"
               ? (width > height ? "1792x1024" : width < height ? "1024x1792" : "1024x1024")
               : "1024x1024";
             const resp = await axios.post(
@@ -1372,101 +1513,228 @@ class AiService {
               },
             );
 
-            if (resp.data?.data?.[0]?.url) {
-              console.log(`[AI-Image] OpenAI ${dalleModel} success`);
-              return resp.data.data[0].url;
+            const rawUrl = resp.data?.data?.[0]?.url;
+            if (rawUrl) {
+              const savedUrl = await persistGeneratedImage(rawUrl);
+              markImageSuccess(openaiKey, "openai", dalleModel);
+              console.log(`[AI-Image] ✅ OpenAI ${dalleModel} success → ${savedUrl}`);
+              return savedUrl;
             }
           } catch (e) {
-            await this._handleKeyError(openaiKey, e, 'openai');
+            await this._handleKeyError(openaiKey, e, "openai");
             const errMsg = e.response?.data?.error?.message || e.message;
             errors.push(`OpenAI ${dalleModel}: ${errMsg}`);
             console.error(`[AI-Image] OpenAI ${dalleModel} failed:`, errMsg);
           }
         }
       }
-    }
 
-    // ===== 3. Try OPENROUTER Image Generation =====
-    const openrouterKeys = apiKeys.filter(k => k.provider === "openrouter" && k.active);
-    if (shouldTryProvider("openrouter") && openrouterKeys.length > 0) {
-      const orKey = this._selectKeyRoundRobin(openrouterKeys, 'openrouter', 'image');
-      if (orKey) {
-        const imageModel = getImageModel('openrouter') || "google/gemini-2.0-flash-exp:free";
+      // ===== 3. OPENROUTER Image Generation (Meta Muse Image / FLUX.2 / Gemini Image) =====
+      if (provider === "openrouter") {
+        const openrouterKeys = apiKeys.filter(k => k.provider === "openrouter" && k.active);
+        const orKey = this._selectKeyRoundRobin(openrouterKeys, "openrouter", "image");
+        if (!orKey) continue;
+
+        const imageModel = getImageModel("openrouter");
+        const orHeaders = {
+          Authorization: `Bearer ${orKey.apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://seo.splworks.com",
+          "X-Title": "SPLSEO",
+        };
+
+        // Dedicated image models (meta/muse-image, flux, sdxl, dall-e, gpt-image, ideogram, recraft, seedream...)
+        // use OpenRouter's unified POST /api/v1/images endpoint; multimodal chat models (gemini-*-image*) use /api/v1/chat/completions
+        const isDedicatedImagesEndpointModel = (m) =>
+          /(?:muse|flux|sdxl|stable-diffusion|dall-e|gpt-image|gpt-5-image|ideogram|recraft|seedream|imagen|playground|auraflow|luma|hidream)/i.test(m);
+
+        let shouldTryChatMultimodal = !isDedicatedImagesEndpointModel(imageModel);
+
+        // 3a. OpenRouter Dedicated Image Generation API (POST https://openrouter.ai/api/v1/images)
+        if (isDedicatedImagesEndpointModel(imageModel)) {
+          try {
+            console.log(`[AI-Image] Trying OpenRouter Images API (${imageModel}, ${aspectRatio})...`);
+            const resp = await axios.post(
+              "https://openrouter.ai/api/v1/images",
+              {
+                model: imageModel,
+                prompt: prompt.substring(0, 3500),
+                aspect_ratio: aspectRatio,
+              },
+              { headers: orHeaders, timeout: 120000 },
+            );
+
+            const item = resp.data?.data?.[0] || resp.data?.images?.[0];
+            const b64 = item?.b64_json || item?.b64Json || (typeof item === "string" && item.startsWith("data:image") ? item : null);
+            const remoteUrl = item?.url || item?.image_url?.url || (typeof item === "string" && /^https?:\/\//i.test(item) ? item : null);
+
+            if (b64) {
+              const dataUri = b64.startsWith("data:image") ? b64 : `data:image/png;base64,${b64}`;
+              const savedUrl = await persistGeneratedImage(dataUri);
+              markImageSuccess(orKey, "openrouter", imageModel);
+              console.log(`[AI-Image] ✅ OpenRouter Images API success (${imageModel}, base64) → ${savedUrl}`);
+              return savedUrl;
+            }
+            if (remoteUrl) {
+              const savedUrl = await persistGeneratedImage(remoteUrl);
+              markImageSuccess(orKey, "openrouter", imageModel);
+              console.log(`[AI-Image] ✅ OpenRouter Images API success (${imageModel}, persisted local) → ${savedUrl}`);
+              return savedUrl;
+            }
+            console.warn(`[AI-Image] OpenRouter /v1/images returned unexpected body:`, JSON.stringify(resp.data).substring(0, 400));
+            shouldTryChatMultimodal = true;
+          } catch (e) {
+            const status = e.response?.status;
+            const errMsg = e.response?.data?.error?.message || e.message;
+            // If model prefers chat completions with modalities: ["image"], fallback to 3b; otherwise record key error
+            if (status === 404 || status === 400 || /chat|modalit/i.test(errMsg)) {
+              console.warn(`[AI-Image] OpenRouter /v1/images rejected (${status}: ${errMsg}), retrying via multimodal /v1/chat/completions...`);
+              shouldTryChatMultimodal = true;
+            } else {
+              await this._handleKeyError(orKey, e, "openrouter");
+              errors.push(`OpenRouter Images (${imageModel}): ${errMsg}`);
+              console.error(`[AI-Image] OpenRouter Images API failed:`, errMsg);
+            }
+          }
+        }
+
+        // 3b. OpenRouter Multimodal Chat Completions (for google/gemini-2.5-flash-image, gemini-3.1-flash-image-preview, etc.)
+        if (shouldTryChatMultimodal) {
+          try {
+            console.log(`[AI-Image] Trying OpenRouter Multimodal Chat (${imageModel}, ${aspectRatio})...`);
+            const resp = await axios.post(
+              "https://openrouter.ai/api/v1/chat/completions",
+              {
+                model: imageModel,
+                messages: [
+                  {
+                    role: "user",
+                    content: `Generate 1 crisp, high-resolution image (${aspectRatio} aspect ratio, no text, no watermark): ${prompt}`,
+                  },
+                ],
+                modalities: ["image", "text"],
+                image_config: { aspect_ratio: aspectRatio },
+              },
+              { headers: orHeaders, timeout: 120000 },
+            );
+
+            const msg = resp.data?.choices?.[0]?.message;
+            if (msg) {
+              // Standard OpenRouter 2025-2026 message.images array
+              if (Array.isArray(msg.images) && msg.images.length > 0) {
+                const imgEntry = msg.images[0];
+                const rawImg = imgEntry?.image_url?.url || imgEntry?.url || (typeof imgEntry === "string" ? imgEntry : null);
+                if (rawImg) {
+                  const savedUrl = await persistGeneratedImage(rawImg);
+                  markImageSuccess(orKey, "openrouter", imageModel);
+                  console.log(`[AI-Image] ✅ OpenRouter Multimodal success (${imageModel}, message.images) → ${savedUrl}`);
+                  return savedUrl;
+                }
+              }
+
+              // Direct string content (data URI, raw base64, or image URL)
+              if (typeof msg.content === "string" && msg.content.trim()) {
+                if (msg.content.startsWith("data:image")) {
+                  const savedUrl = await persistGeneratedImage(msg.content);
+                  markImageSuccess(orKey, "openrouter", imageModel);
+                  console.log(`[AI-Image] ✅ OpenRouter success (${imageModel}, data URI) → ${savedUrl}`);
+                  return savedUrl;
+                }
+                if (/^[A-Za-z0-9+/=]+$/.test(msg.content.substring(0, 100)) && msg.content.length > 500) {
+                  const savedUrl = await persistGeneratedImage(`data:image/png;base64,${msg.content}`);
+                  markImageSuccess(orKey, "openrouter", imageModel);
+                  console.log(`[AI-Image] ✅ OpenRouter success (${imageModel}, raw base64) → ${savedUrl}`);
+                  return savedUrl;
+                }
+                const urlMatch = msg.content.match(/https?:\/\/[^\s"')\]]+\.(?:png|jpg|jpeg|webp)/i);
+                if (urlMatch) {
+                  const savedUrl = await persistGeneratedImage(urlMatch[0]);
+                  markImageSuccess(orKey, "openrouter", imageModel);
+                  console.log(`[AI-Image] ✅ OpenRouter success (${imageModel}, URL in text) → ${savedUrl}`);
+                  return savedUrl;
+                }
+              }
+
+              // Multipart array content
+              if (Array.isArray(msg.content)) {
+                for (const part of msg.content) {
+                  if (part.type === "image_url" && part.image_url?.url) {
+                    const savedUrl = await persistGeneratedImage(part.image_url.url);
+                    markImageSuccess(orKey, "openrouter", imageModel);
+                    console.log(`[AI-Image] ✅ OpenRouter success (${imageModel}, content.image_url) → ${savedUrl}`);
+                    return savedUrl;
+                  }
+                  if (part.type === "image" && part.source?.data) {
+                    const mimeType = part.source?.media_type || "image/png";
+                    const savedUrl = await persistGeneratedImage(`data:${mimeType};base64,${part.source.data}`);
+                    markImageSuccess(orKey, "openrouter", imageModel);
+                    console.log(`[AI-Image] ✅ OpenRouter success (${imageModel}, content.image) → ${savedUrl}`);
+                    return savedUrl;
+                  }
+                }
+              }
+            }
+            errors.push(`OpenRouter (${imageModel}): Response contained no image`);
+            console.warn("[AI-Image] OpenRouter returned response but no image found:", JSON.stringify(resp.data).substring(0, 400));
+          } catch (e) {
+            await this._handleKeyError(orKey, e, "openrouter");
+            const errMsg = e.response?.data?.error?.message || e.message;
+            errors.push(`OpenRouter (${imageModel}): ${errMsg}`);
+            console.error("[AI-Image] OpenRouter failed:", errMsg);
+          }
+        }
+      }
+
+      // ===== 3.5. OMNIROUTER / 9ROUTER Image Generation (/v1/images/generations) =====
+      if (provider === "omnirouter" || provider === "ninerouter") {
+        const omniKeys = apiKeys.filter(k => (k.provider === "omnirouter" || k.provider === "ninerouter") && k.active);
+        const omniKey = this._selectKeyRoundRobin(omniKeys, "omnirouter", "image");
+        const rawBase =
+          settings?.aiProvider?.omnirouter?.endpoint ||
+          process.env.OMNIROUTER_BASE_URL ||
+          (process.env.OMNIROUTER_ENDPOINT ? process.env.OMNIROUTER_ENDPOINT.replace(/\/v1\/chat\/completions\/?$/i, "") : "");
+        if (!omniKey || !rawBase) continue;
+
+        const baseUrl = rawBase.replace(/\/v1\/chat\/completions\/?$/i, "").replace(/\/$/, "");
+        const imageModel = getImageModel("omnirouter");
+        const size = width > height ? "1280x720" : width < height ? "720x1280" : "1024x1024";
 
         try {
-          console.log(`[AI-Image] Trying OpenRouter (${imageModel})...`);
+          console.log(`[AI-Image] Trying OmniRouter/9Router Images (${imageModel})...`);
           const resp = await axios.post(
-            "https://openrouter.ai/api/v1/chat/completions",
+            `${baseUrl}/v1/images/generations`,
             {
               model: imageModel,
-              messages: [
-                {
-                  role: "user",
-                  content: `Generate a high-quality image based on this description. Return ONLY the image, no text:\n\n${prompt}`,
-                },
-              ],
-              response_format: { type: "image" },
+              prompt: prompt.substring(0, 2000),
+              n: 1,
+              size,
             },
             {
               headers: {
-                Authorization: `Bearer ${orKey.apiKey}`,
+                Authorization: `Bearer ${omniKey.apiKey}`,
                 "Content-Type": "application/json",
-                "HTTP-Referer": "https://splseo.local",
-                "X-Title": "SPLSEO",
               },
-              timeout: 120000,
+              timeout: 40000,
             },
           );
 
-          // Handle different response formats
-          const choice = resp.data?.choices?.[0];
-          if (choice) {
-            const msg = choice.message;
-
-            // Format 1: Direct base64 data URI
-            if (msg?.content && typeof msg.content === "string") {
-              if (msg.content.startsWith("data:image")) {
-                console.log("[AI-Image] OpenRouter success (data URI)");
-                return msg.content;
-              }
-              // Raw base64
-              if (/^[A-Za-z0-9+/=]+$/.test(msg.content.substring(0, 100)) && msg.content.length > 500) {
-                console.log("[AI-Image] OpenRouter success (raw base64)");
-                return imageStore.normalizeImageUrl(`data:image/png;base64,${msg.content}`, 'thumb');
-              }
-            }
-
-            // Format 2: Multipart content with image_url
-            if (Array.isArray(msg?.content)) {
-              for (const part of msg.content) {
-                if (part.type === "image_url" && part.image_url?.url) {
-                  console.log("[AI-Image] OpenRouter success (image_url)");
-                  return part.image_url.url;
-                }
-                if (part.type === "image" && part.source?.data) {
-                  const mimeType = part.source?.media_type || "image/png";
-                  console.log("[AI-Image] OpenRouter success (image part)");
-                  return imageStore.normalizeImageUrl(`data:${mimeType};base64,${part.source.data}`, 'thumb');
-                }
-              }
-            }
-
-            // Format 3: Image URL in content text
-            if (msg?.content && typeof msg.content === "string") {
-              const urlMatch = msg.content.match(/https?:\/\/[^\s"'\]]+\.(png|jpg|jpeg|webp|gif)/i);
-              if (urlMatch) {
-                console.log("[AI-Image] OpenRouter success (URL in text)");
-                return urlMatch[0];
-              }
-            }
+          const item = resp.data?.data?.[0];
+          if (item?.b64_json) {
+            const savedUrl = await persistGeneratedImage(`data:image/png;base64,${item.b64_json}`);
+            markImageSuccess(omniKey, "omnirouter", imageModel);
+            console.log(`[AI-Image] ✅ OmniRouter Image success (${imageModel}) → ${savedUrl}`);
+            return savedUrl;
           }
-
-          console.warn("[AI-Image] OpenRouter returned response but no image found:", JSON.stringify(resp.data).substring(0, 500));
+          if (item?.url) {
+            const savedUrl = await persistGeneratedImage(item.url);
+            markImageSuccess(omniKey, "omnirouter", imageModel);
+            console.log(`[AI-Image] ✅ OmniRouter Image success (${imageModel}) → ${savedUrl}`);
+            return savedUrl;
+          }
         } catch (e) {
-          await this._handleKeyError(orKey, e, 'openrouter');
           const errMsg = e.response?.data?.error?.message || e.message;
-          errors.push(`OpenRouter (${imageModel}): ${errMsg}`);
-          console.error("[AI-Image] OpenRouter failed:", errMsg);
+          errors.push(`OmniRouter (${imageModel}): ${errMsg}`);
+          console.warn(`[AI-Image] OmniRouter Image skipped:`, errMsg);
         }
       }
     }

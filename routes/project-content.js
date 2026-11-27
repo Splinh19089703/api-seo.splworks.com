@@ -1884,34 +1884,9 @@ router.post(
     const project = await storage.getByIdForUser("projects", req.params.projectId, req.userId);
       const niche = project?.niche || project?.name || "";
 
-      // Smart Selection: Pick 3-4 most visual sections instead of all
-      let selectedSections = sections;
-      if (sections.length > 4) {
-        try {
-          const selectionPrompt = `Given these article sections, pick the 3-4 that would benefit MOST from a visual/image illustration. Return ONLY a JSON array of indices (0-indexed).
-
-Sections:
-${sections.map((s, i) => `${i}: ${s.heading}`).join("\n")}
-
-Rules:
-- Pick sections with physical/visual topics (products, places, processes, comparisons)
-- SKIP abstract/definition sections  
-- Always include the first major topic section
-- Return format: [0, 2, 5] (just the array, nothing else)`;
-
-          const selResult = await aiService.generate(selectionPrompt, settings, { apiKeys });
-          const indices = JSON.parse(selResult.match(/\[[\d,\s]+\]/)?.[0] || "[]");
-          if (indices.length >= 2 && indices.length <= 5) {
-            selectedSections = indices.map(i => sections[i]).filter(Boolean);
-            console.log(`[Section-Images] Smart selected ${selectedSections.length}/${sections.length} sections`);
-          }
-        } catch (e) {
-          // Fallback: pick first, middle, and last sections
-          const mid = Math.floor(sections.length / 2);
-          selectedSections = [sections[0], sections[mid], sections[sections.length - 1]].filter(Boolean);
-          console.log(`[Section-Images] Fallback selection: 3/${sections.length} sections`);
-        }
-      }
+      // Smart Selection: Respect settings.aiProvider.sectionImageCount (default: 1 crisp section image)
+      const selectedSections = aiService.selectTargetSections(sections, settings);
+      console.log(`[Section-Images] Selected ${selectedSections.length}/${sections.length} section(s) based on sectionImageCount`);
 
       const sectionImages = [];
       const usedImageUrls = new Set();
@@ -2209,9 +2184,7 @@ router.post("/:projectId/articles/:articleId/auto-attach-images", async (req, re
         .map(h => h.replace(/<[^>]*>/g, "").trim())
         .filter(Boolean);
     }
-    const selectedH2s = h2List.length > 4
-      ? [h2List[0], h2List[Math.floor(h2List.length / 2)], h2List[h2List.length - 1]]
-      : h2List.slice(0, 3);
+    const selectedH2s = aiService.selectTargetSections(h2List, settings);
 
     const sectionImages = [];
     for (const h2Text of selectedH2s) {
@@ -2848,14 +2821,25 @@ ${CREATIVE_RULES}`;
     if (updatedThumbnail?.url) usedImageUrls.add(updatedThumbnail.url);
 
     if (req.body.autoImages !== false) {
-      // 1. Auto Thumbnail if missing
+      // 1. Auto Thumbnail if missing (1 crisp image)
       if (!updatedThumbnail?.url) {
         try {
-          const thumbPrompt = `Professional photo representing "${articleTitle}", modern clean design, bright lighting, no text`;
+          let thumbPrompt;
+          try {
+            const pr = await aiService.generate(
+              `Create a SHORT, CONCRETE English image prompt (max 28 words) for a blog featured thumbnail about "${articleTitle}". Editorial photography or modern clean 3D studio scene, balanced 16:9 composition, crisp lighting, NO text, NO watermarks, NO logos, NO human faces. Return ONLY the prompt.`,
+              settings,
+              { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
+            );
+            thumbPrompt = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 380);
+          } catch {
+            thumbPrompt = `Editorial high-resolution photograph representing "${articleTitle}", modern clean design, bright studio lighting, no text, no watermark`;
+          }
           const thumbUrl = await aiService.generateImage(thumbPrompt, settings, {
             width: 1200,
             height: 630,
             apiKeys,
+            userId: req.userId,
             imageType: "thumbnail",
             searchQuery: `${keyword} ${articleTitle}`,
             fallbackQuery: keyword,
@@ -2863,14 +2847,14 @@ ${CREATIVE_RULES}`;
           });
           if (thumbUrl) {
             usedImageUrls.add(thumbUrl);
-            updatedThumbnail = { status: "done", url: thumbUrl, prompt: "Auto Copyright-Free Image" };
+            updatedThumbnail = { status: "done", url: thumbUrl, prompt: thumbPrompt };
           }
         } catch (e) {
           console.warn("[Project-Content] Auto-thumbnail skipped:", e.message);
         }
       }
 
-      // 2. Auto Section Images if missing
+      // 2. Auto Section Image(s) if missing (defaults to 1 crisp image at the key middle H2)
       if (!updatedSections?.images?.some(i => i.status === "done" && i.url)) {
         try {
           let h2List = (outline.sections || []).map(s => s.heading).filter(Boolean);
@@ -2879,27 +2863,37 @@ ${CREATIVE_RULES}`;
               .map(h => h.replace(/<[^>]*>/g, "").trim())
               .filter(Boolean);
           }
-          const selectedH2s = h2List.length > 4
-            ? [h2List[0], h2List[Math.floor(h2List.length / 2)], h2List[h2List.length - 1]]
-            : h2List.slice(0, 3);
+          const selectedH2s = aiService.selectTargetSections(h2List, settings);
 
           const autoImgs = [];
           for (const h2Text of selectedH2s) {
+            const cleanH2 = h2Text.replace(/^H[23]:\s*/i, "");
             try {
-              const sp = `Professional illustration of ${h2Text.replace(/^H[23]:\s*/i, "")}, clean modern style, bright lighting, no text`;
+              let sp;
+              try {
+                const pr = await aiService.generate(
+                  `Create a SHORT, CONCRETE English image prompt (max 25 words) illustrating blog section "${cleanH2}" in article "${articleTitle}". Distinct angle from thumbnail, editorial photo, crisp lighting, NO text, NO watermarks, NO logos, NO faces. Return ONLY the prompt.`,
+                  settings,
+                  { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
+                );
+                sp = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 320);
+              } catch {
+                sp = `Professional editorial illustration of ${cleanH2}, clean modern style, bright lighting, no text, no watermark`;
+              }
               const url = await aiService.generateImage(sp, settings, {
-                width: 800,
-                height: 450,
+                width: 1200,
+                height: 675,
                 apiKeys,
+                userId: req.userId,
                 imageType: "section",
-                searchQuery: `${keyword} ${h2Text}`,
+                searchQuery: `${keyword} ${cleanH2}`,
                 fallbackQuery: keyword,
                 excludeUrls: usedImageUrls,
               });
               if (url) usedImageUrls.add(url);
               autoImgs.push({
                 sectionHeading: h2Text,
-                prompt: "Auto Copyright-Free Image",
+                prompt: sp,
                 url,
                 status: "done",
               });

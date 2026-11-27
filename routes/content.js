@@ -461,7 +461,7 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
         try {
           await updateStatus("content", { autoStep: "sections" });
           const sections = (outline.outline || []).filter(s => s.tag === "h2");
-          const selected = sections.length > 4 ? [sections[0], sections[Math.floor(sections.length/2)], sections[sections.length-1]] : sections.slice(0, 4);
+          const selected = aiService.selectTargetSections(sections.length > 0 ? sections : (outline.outline || []), settings);
           const imgs = [];
           for (const sec of selected) {
             try {
@@ -1302,18 +1302,29 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
     const usedImageUrls = new Set();
     if (updatedThumbnail?.url) usedImageUrls.add(updatedThumbnail.url);
 
-    // Auto-find & attach Copyright-Free Thumbnail + Section Images when writing content
+    // Auto-generate crisp Thumbnail (1 image) + Section Image (default 1 image) when writing content
     if (req.body.autoImages !== false) {
       const articleTitle = outline.title || keyword;
 
       // 1. Auto Thumbnail if missing
       if (!updatedThumbnail?.url) {
         try {
-          const thumbPrompt = `Professional photo representing "${articleTitle}", modern clean style, bright lighting, no text`;
+          let thumbPrompt;
+          try {
+            const pr = await aiService.generate(
+              `Create a SHORT, CONCRETE English image prompt (max 28 words) for a blog featured thumbnail about "${articleTitle}". Editorial photography or modern clean 3D studio scene, balanced 16:9 composition, crisp lighting, NO text, NO watermarks, NO logos, NO human faces. Return ONLY the prompt.`,
+              settings,
+              { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
+            );
+            thumbPrompt = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 380);
+          } catch {
+            thumbPrompt = `Editorial high-resolution photograph representing "${articleTitle}", modern clean workspace composition, soft studio lighting, shallow depth of field, no text, no watermark`;
+          }
           const thumbUrl = await aiService.generateImage(thumbPrompt, settings, {
             width: 1200,
             height: 630,
             apiKeys,
+            userId: req.userId,
             imageType: "thumbnail",
             searchQuery: `${keyword} ${articleTitle}`,
             fallbackQuery: keyword,
@@ -1328,7 +1339,7 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
         }
       }
 
-      // 2. Auto Section Images if missing
+      // 2. Auto Section Image(s) if missing (defaults to 1 crisp image at the key middle H2)
       if (!updatedSections?.images?.some(i => i.status === "done" && i.url)) {
         try {
           let h2List = (outline.outline || []).filter(s => s.tag === "h2").map(s => s.text);
@@ -1337,18 +1348,27 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
               .map(h => h.replace(/<[^>]*>/g, "").trim())
               .filter(Boolean);
           }
-          const selectedH2s = h2List.length > 4
-            ? [h2List[0], h2List[Math.floor(h2List.length / 2)], h2List[h2List.length - 1]]
-            : h2List.slice(0, 3);
+          const selectedH2s = aiService.selectTargetSections(h2List, settings);
 
           const autoImgs = [];
           for (const h2Text of selectedH2s) {
             try {
-              const sp = `Professional illustration of ${h2Text}, modern clean style, bright lighting, no text`;
+              let sp;
+              try {
+                const pr = await aiService.generate(
+                  `Create a SHORT, CONCRETE English image prompt (max 25 words) illustrating blog section "${h2Text}" in article "${articleTitle}". Distinct angle from thumbnail, editorial photo, crisp lighting, NO text, NO watermarks, NO logos, NO faces. Return ONLY the prompt.`,
+                  settings,
+                  { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
+                );
+                sp = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 320);
+              } catch {
+                sp = `Professional editorial illustration of ${h2Text}, modern clean style, bright natural lighting, no text, no watermark`;
+              }
               const url = await aiService.generateImage(sp, settings, {
-                width: 800,
-                height: 500,
+                width: 1200,
+                height: 675,
                 apiKeys,
+                userId: req.userId,
                 imageType: "section",
                 searchQuery: `${keyword} ${h2Text}`,
                 fallbackQuery: keyword,
@@ -1507,13 +1527,9 @@ router.post("/drafts/:id/section-images", async (req, res) => {
     const usedImageUrls = new Set();
     if (draft.pipeline?.thumbnail?.url) usedImageUrls.add(draft.pipeline.thumbnail.url);
 
-    // Smart selection: pick 3-4 visual sections
-    let selectedSections = sections.filter(s => s.tag === "h2");
-    if (selectedSections.length > 4) {
-      const mid = Math.floor(selectedSections.length / 2);
-      selectedSections = [selectedSections[0], selectedSections[mid], selectedSections[selectedSections.length - 1]];
-    }
-    if (selectedSections.length === 0) selectedSections = sections.slice(0, 3);
+    // Smart selection based on settings.aiProvider.sectionImageCount (default: 1 crisp section image)
+    const h2Sections = sections.filter(s => s.tag === "h2");
+    const selectedSections = aiService.selectTargetSections(h2Sections.length > 0 ? h2Sections : sections, settings);
 
     const sectionImages = [];
     for (const section of selectedSections) {
@@ -1624,9 +1640,7 @@ router.post("/drafts/:id/auto-attach-images", async (req, res) => {
         .map(h => h.replace(/<[^>]*>/g, "").trim())
         .filter(Boolean);
     }
-    const selectedH2s = h2List.length > 4
-      ? [h2List[0], h2List[Math.floor(h2List.length / 2)], h2List[h2List.length - 1]]
-      : h2List.slice(0, 3);
+    const selectedH2s = aiService.selectTargetSections(h2List, settings);
 
     const sectionImages = [];
     for (const h2Text of selectedH2s) {

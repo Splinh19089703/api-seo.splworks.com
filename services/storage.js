@@ -568,11 +568,12 @@ class Storage {
         fallbackOrder: "gemini",
         textRouting: "auto-free",
         imageRouting: "auto-best",
+        sectionImageCount: 1,
         gemini: {
           textModel: "gemini-2.5-flash",
-          imageModel: "imagen-4.0-fast-generate-001",
-          thumbnailImageModel: "imagen-4.0-fast-generate-001",
-          sectionImageModel: "imagen-4.0-fast-generate-001",
+          imageModel: "gemini-2.5-flash-image",
+          thumbnailImageModel: "gemini-2.5-flash-image",
+          sectionImageModel: "gemini-2.5-flash-image",
           timeout: 120,
         },
         openai: {
@@ -584,9 +585,9 @@ class Storage {
         },
         openrouter: {
           textModel: "google/gemini-2.5-flash",
-          imageModel: "google/gemini-2.5-flash-preview-image",
-          thumbnailImageModel: "google/gemini-2.5-flash-preview-image",
-          sectionImageModel: "google/gemini-2.5-flash-preview-image",
+          imageModel: "meta/muse-image",
+          thumbnailImageModel: "meta/muse-image",
+          sectionImageModel: "meta/muse-image",
           timeout: 120,
         },
       },
