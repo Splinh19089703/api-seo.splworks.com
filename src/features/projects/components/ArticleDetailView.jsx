@@ -700,26 +700,33 @@ export default function ArticleDetailView({ article, onBack, projectId }) {
           <div><KwPlanInfo />
             {thumbUrl && thumbStatus === "done" && (
               <div className="card" style={{ padding: 16 }}>
-                <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", marginBottom: 12 }}><img src={thumbUrl} alt="Thumbnail" style={{ width: "100%", height: "auto", borderRadius: 8, display: "block" }} /></div>
-                {thumbPrompt && (<div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 12, fontStyle: "italic" }}>📝 Nguồn/Prompt: {thumbPrompt.substring(0, 200)}{thumbPrompt.length > 200 ? "..." : ""}</div>)}
+                <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", marginBottom: 10 }}><img src={thumbUrl} alt="Thumbnail" style={{ width: "100%", height: "auto", borderRadius: 8, display: "block" }} /></div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+                  {thumb?.usedProvider && (
+                    <span style={{ padding: "2px 8px", borderRadius: 10, fontSize: 10, background: "rgba(16,185,129,0.12)", color: "#10b981", fontWeight: 600 }}>
+                      🎨 {thumb.usedProvider}{thumb.usedModel ? ` · ${thumb.usedModel}` : ""}
+                    </span>
+                  )}
+                  {thumbPrompt && (<span style={{ fontSize: 11, color: "var(--text-muted)", fontStyle: "italic", flex: 1 }}>📝 Prompt: {thumbPrompt.substring(0, 220)}{thumbPrompt.length > 220 ? "..." : ""}</span>)}
+                </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button className="btn btn-primary btn-sm" style={{ flex: 1, background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
-                  <button className="btn btn-secondary btn-sm" onClick={() => runPipelineStep("thumbnail", () => api.generateThumbnail(projectId, article.id))}>🔄 Đổi Thumbnail tự động</button>
+                  <button className="btn btn-primary btn-sm" style={{ flex: 1, background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => runPipelineStep("thumbnail", () => api.generateThumbnail(projectId, article.id))}>🔄 Tạo lại Thumbnail</button>
                   <button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>📤 Chọn thủ công</button>
                   <a href={thumbUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm" style={{ textAlign: "center" }}>🔗 Mở ảnh gốc</a>
                 </div>
               </div>
             )}
-            {thumbStatus === "generating" && (<div className="card" style={{ textAlign: "center", padding: "60px 40px" }}><span className="loader" style={{ marginBottom: 12, display: "inline-block" }} /><h3 style={{ margin: "12px 0 8px", fontWeight: 600 }}>Đang tự động tìm & gắn ảnh không bản quyền...</h3></div>)}
-            {thumbStatus === "failed" && (<div className="card" style={{ textAlign: "center", padding: "40px" }}><div style={{ fontSize: 48, marginBottom: 12 }}>❌</div><h3 style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--accent-red)" }}>Tạo thumbnail thất bại</h3>{thumbError && (<p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>{thumbError}</p>)}<div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tìm & gắn đủ ảnh</button><button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>📤 Chọn thủ công</button><button className="btn btn-secondary btn-sm" onClick={() => { api.updateArticle(projectId, article.id, { pipeline: { ...article.pipeline, thumbnail: { status: "done", url: null, prompt: "Skipped" } } }).then(() => onBack()); }}>⏭️ Bỏ qua</button></div></div>)}
+            {thumbStatus === "generating" && (<div className="card" style={{ textAlign: "center", padding: "60px 40px" }}><span className="loader" style={{ marginBottom: 12, display: "inline-block" }} /><h3 style={{ margin: "12px 0 8px", fontWeight: 600 }}>AI đang phân tích ngữ cảnh bài viết & tạo ảnh sắc nét...</h3></div>)}
+            {thumbStatus === "failed" && (<div className="card" style={{ textAlign: "center", padding: "40px" }}><div style={{ fontSize: 48, marginBottom: 12 }}>❌</div><h3 style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--accent-red)" }}>Tạo thumbnail thất bại</h3>{thumbError && (<p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>{thumbError}</p>)}<div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tạo & gắn đủ ảnh</button><button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>📤 Chọn thủ công</button><button className="btn btn-secondary btn-sm" onClick={() => { api.updateArticle(projectId, article.id, { pipeline: { ...article.pipeline, thumbnail: { status: "done", url: null, prompt: "Skipped" } } }).then(() => onBack()); }}>⏭️ Bỏ qua</button></div></div>)}
             {thumbStatus === "pending" && !thumbUrl && (
               <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
                 <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>🖼️</div>
                 <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có thumbnail</h3>
-                <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Hệ thống tự động tìm ảnh chuẩn chủ đề (không bản quyền) & gắn vào bài viết cho: <strong>{article.keyword || article.title}</strong></p>
+                <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI đọc trực tiếp ngữ nghĩa & ngữ cảnh bài viết để tạo ảnh sắc nét (1600×900) cho: <strong>{article.keyword || article.title}</strong></p>
                 <ErrorAlert stepKey="thumbnail" />
                 <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                  <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tìm & gắn đủ ảnh (Thumbnail + Sections)</button>
+                  <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("thumbnail", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
                   <button className="btn btn-secondary btn-sm" onClick={() => runPipelineStep("thumbnail", () => api.generateThumbnail(projectId, article.id))}>✨ Chỉ tạo Thumbnail</button>
                   <button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>📤 Chọn thủ công</button>
                   <button className="btn btn-secondary btn-sm" onClick={() => { api.updateArticle(projectId, article.id, { pipeline: { ...article.pipeline, thumbnail: { status: "done", url: null, prompt: "Skipped" } } }).then(() => onBack()); }}>⏭️ Bỏ qua</button>
@@ -749,9 +756,9 @@ export default function ArticleDetailView({ article, onBack, projectId }) {
             {sectionStatus === "done" && sectionImages.length > 0 && (
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-                  <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>✅ {sectionImages.filter((i) => i.status === "done").length}/{sectionImages.length} ảnh không bản quyền đã tự động gắn vào bài viết</span>
+                  <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>✅ {sectionImages.filter((i) => i.status === "done").length}/{sectionImages.length} ảnh minh họa đã tự động chèn vào bài viết</span>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("sections", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tìm & gắn mới tất cả</button>
+                    <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("sections", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tạo & gắn mới tất cả</button>
                     <button className="btn btn-secondary btn-sm" onClick={() => runPipelineStep("sections", () => api.generateSectionImages(projectId, article.id))}>🔄 Tạo lại ảnh sections</button>
                   </div>
                 </div>
@@ -762,7 +769,7 @@ export default function ArticleDetailView({ article, onBack, projectId }) {
                         <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-primary)" }}>{img.sectionHeading || `Section ${idx + 1}`}</div>
                         <button className="btn btn-secondary btn-sm" style={{ padding: "2px 8px", fontSize: 10 }} onClick={() => setShowImageReplacer({ type: "section", index: idx })}>📤 Đổi ảnh</button>
                       </div>
-                      {img.status === "done" && img.url ? (<><img src={img.url} alt={img.sectionHeading} style={{ width: "100%", height: "auto", borderRadius: 6, display: "block", marginBottom: 8 }} />{img.prompt && (<div style={{ fontSize: 10, color: "var(--text-muted)", fontStyle: "italic" }}>📝 {img.prompt.substring(0, 100)}{img.prompt.length > 100 ? "..." : ""}</div>)}</>) : (<div style={{ padding: "20px", background: "var(--bg-tertiary)", borderRadius: 6, textAlign: "center", fontSize: 12, color: "var(--accent-red)" }}>❌ Tạo ảnh thất bại{img.error && (<div style={{ marginTop: 4, fontSize: 10 }}>{img.error}</div>)}<button className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={() => setShowImageReplacer({ type: "section", index: idx })}>📤 Đổi ảnh</button></div>)}
+                      {img.status === "done" && img.url ? (<><img src={img.url} alt={img.sectionHeading} style={{ width: "100%", height: "auto", borderRadius: 6, display: "block", marginBottom: 8 }} />{img.usedProvider && (<div style={{ marginBottom: 4 }}><span style={{ padding: "2px 8px", borderRadius: 10, fontSize: 10, background: "rgba(16,185,129,0.12)", color: "#10b981", fontWeight: 600 }}>🎨 {img.usedProvider}{img.usedModel ? ` · ${img.usedModel}` : ""}</span></div>)}{img.prompt && (<div style={{ fontSize: 10, color: "var(--text-muted)", fontStyle: "italic" }}>📝 {img.prompt.substring(0, 180)}{img.prompt.length > 180 ? "..." : ""}</div>)}</>) : (<div style={{ padding: "20px", background: "var(--bg-tertiary)", borderRadius: 6, textAlign: "center", fontSize: 12, color: "var(--accent-red)" }}>❌ Tạo ảnh thất bại{img.error && (<div style={{ marginTop: 4, fontSize: 10 }}>{img.error}</div>)}<button className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={() => setShowImageReplacer({ type: "section", index: idx })}>📤 Đổi ảnh</button></div>)}
                     </div>
                   ))}
                 </div>
@@ -782,14 +789,14 @@ export default function ArticleDetailView({ article, onBack, projectId }) {
             {(sectionStatus === "pending" || sectionStatus === "generating") && (
               <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
                 {sectionStatus === "generating" ? (
-                  <><span className="loader" style={{ display: "inline-block", marginBottom: 12 }} /><h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Đang tự động tìm & gắn ảnh sections...</h3><p style={{ fontSize: 13, color: "var(--text-muted)" }}>Hệ thống đang chọn 3-4 sections quan trọng nhất, tìm ảnh không bản quyền và chèn thẳng vào bài viết.</p></>
+                  <><span className="loader" style={{ display: "inline-block", marginBottom: 12 }} /><h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>AI đang phân tích nội dung H2 & tạo ảnh minh họa...</h3><p style={{ fontSize: 13, color: "var(--text-muted)" }}>Hệ thống đang chọn H2 trọng tâm, dựng prompt đúng ngữ cảnh bài viết và chèn thẳng vào bài.</p></>
                 ) : (
                   <>
                     <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>🖼️</div>
                     <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có ảnh sections</h3>
-                    <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Hệ thống sẽ tự động chọn 3-4 sections quan trọng nhất, tìm ảnh không bản quyền và gắn thẳng vào bài viết.</p>
+                    <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI đọc trực tiếp nội dung dưới thẻ H2 trọng tâm để tạo ảnh sắc nét, đúng ngữ cảnh bài viết (mặc định 1 ảnh Section/bài).</p>
                     <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                      <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("sections", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tìm & gắn đủ ảnh (Thumbnail + Sections)</button>
+                      <button className="btn btn-primary btn-sm" style={{ background: "var(--accent-green)" }} onClick={() => runPipelineStep("sections", () => api.autoAttachArticleImages(projectId, article.id))}>⚡ Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
                       <button className="btn btn-secondary btn-sm" disabled={!(article.pipeline?.outline?.status === "done")} onClick={() => runPipelineStep("sections", () => api.generateSectionImages(projectId, article.id))}>✨ Tạo ảnh sections</button>
                       <button className="btn btn-secondary btn-sm" onClick={() => { api.updateArticle(projectId, article.id, { pipeline: { ...article.pipeline, sections: { status: "done", images: [], skipped: true } } }).then(() => onBack()); }}>⏭️ Bỏ qua</button>
                     </div>

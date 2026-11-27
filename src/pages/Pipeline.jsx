@@ -1164,13 +1164,20 @@ function DraftViewer({ draft, onBack }) {
         if (processingStep === "thumbnail" || autoStep === "thumbnail") return <ProcessingUI title="Đang tạo thumbnail..." subtitle="AI đang tạo ảnh đại diện bài viết" />;
         if (thumbStatus === "done" && thumbUrl) return (
           <div className="card" style={{ padding: 16 }}>
-            <div style={{ borderRadius: 8, overflow: "hidden", marginBottom: 12 }}>
+            <div style={{ borderRadius: 8, overflow: "hidden", marginBottom: 10 }}>
               <img src={thumbUrl} alt="Thumbnail" style={{ width: "100%", height: "auto", display: "block" }} />
             </div>
-            {thumb.prompt && <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 12, fontStyle: "italic" }}>{"📝"} Prompt: {thumb.prompt.substring(0, 200)}{thumb.prompt.length > 200 ? "..." : ""}</div>}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+              {thumb.usedProvider && (
+                <span style={{ padding: "2px 8px", borderRadius: 10, fontSize: 10, background: "rgba(16,185,129,0.12)", color: "#10b981", fontWeight: 600 }}>
+                  🎨 {thumb.usedProvider}{thumb.usedModel ? ` · ${thumb.usedModel}` : ""}
+                </span>
+              )}
+              {thumb.prompt && <span style={{ fontSize: 11, color: "var(--text-muted)", fontStyle: "italic", flex: 1 }}>{"📝"} Prompt: {thumb.prompt.substring(0, 220)}{thumb.prompt.length > 220 ? "..." : ""}</span>}
+            </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button className="btn btn-primary btn-sm" style={{ flex: 1, background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
-              <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => runStep("thumbnail", () => api.generateDraftThumbnail(d.id))} disabled={processingStep}>{"🔄"} Tạo lại</button>
+              <button className="btn btn-primary btn-sm" style={{ flex: 1, background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
+              <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => runStep("thumbnail", () => api.generateDraftThumbnail(d.id))} disabled={processingStep}>{"🔄"} Tạo lại Thumbnail</button>
               <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => setShowImageReplacer({ type: "thumbnail" })}>{"🔍"} Đổi thủ công</button>
               <a href={thumbUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm" style={{ flex: 1, textAlign: "center" }}>{"🔗"} Mở ảnh gốc</a>
             </div>
@@ -1186,7 +1193,7 @@ function DraftViewer({ draft, onBack }) {
             <h3 style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--accent-red)" }}>Tạo thumbnail thất bại</h3>
             {thumb?.error && <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>{thumb.error}</p>}
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
+              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
               <button className="btn btn-secondary btn-sm" onClick={() => runStep("thumbnail", () => api.generateDraftThumbnail(d.id))} disabled={processingStep}>{"🔄"} Thử lại</button>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>{"🔍"} Chọn ảnh thủ công</button>
             </div>
@@ -1200,10 +1207,10 @@ function DraftViewer({ draft, onBack }) {
           <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
             <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>{"🖼️"}</div>
             <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có thumbnail</h3>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI tự động tạo 1 ảnh Thumbnail sắc nét (1200×630) theo cấu hình AI Provider (Gemini Image Free / Meta Muse Image / Ảnh thực tế CC0).</p>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI phân tích sâu ngữ nghĩa & ngữ cảnh bài viết để tạo 1 ảnh Thumbnail sắc nét (1600×900) theo model bạn chọn tại Cài đặt (Meta Muse Image / Gemini Free / CC0).</p>
             <ErrorAlert stepKey="thumbnail" />
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
+              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
               <button className="btn btn-secondary btn-sm" disabled={!content.html || processingStep} onClick={() => runStep("thumbnail", () => api.generateDraftThumbnail(d.id))}>{"✨"} Chỉ tạo thumbnail</button>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowImageReplacer({ type: "thumbnail" })}>{"🔍"} Chọn thủ công</button>
               <button className="btn btn-secondary btn-sm" onClick={async () => { await api.updateDraft(d.id, { pipeline: { ...p, thumbnail: { status: "done", url: null, prompt: "Skipped" } } }); const updated = await api.getDraft(d.id); setD(updated); }}>{"⏭️"} Bỏ qua</button>
@@ -1244,8 +1251,8 @@ function DraftViewer({ draft, onBack }) {
                     {isInserted ? "🔄 Chèn lại ảnh" : "📥 Chèn ảnh vào bài viết"}
                   </button>
                 )}
-                <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("sections", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
-                <button className="btn btn-secondary btn-sm" onClick={() => runStep("sections", () => api.generateDraftSectionImages(d.id))} disabled={processingStep}>{"🔄"} Tạo lại</button>
+                <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} onClick={() => runStep("sections", () => api.autoAttachDraftImages(d.id))} disabled={processingStep}>{"⚡"} Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
+                <button className="btn btn-secondary btn-sm" onClick={() => runStep("sections", () => api.generateDraftSectionImages(d.id))} disabled={processingStep}>{"🔄"} Tạo lại ảnh Section</button>
               </div>
             </div>
 
@@ -1268,7 +1275,14 @@ function DraftViewer({ draft, onBack }) {
                   {img.status === "done" && img.url ? (
                     <>
                       <img src={img.url} alt={img.sectionHeading} style={{ width: "100%", borderRadius: 6, display: "block", marginBottom: 8 }} />
-                      {img.prompt && <div style={{ fontSize: 10, color: "var(--text-muted)", fontStyle: "italic" }}>{"📝"} {img.prompt.substring(0, 100)}</div>}
+                      {img.usedProvider && (
+                        <div style={{ marginBottom: 4 }}>
+                          <span style={{ padding: "2px 8px", borderRadius: 10, fontSize: 10, background: "rgba(16,185,129,0.12)", color: "#10b981", fontWeight: 600 }}>
+                            🎨 {img.usedProvider}{img.usedModel ? ` · ${img.usedModel}` : ""}
+                          </span>
+                        </div>
+                      )}
+                      {img.prompt && <div style={{ fontSize: 10, color: "var(--text-muted)", fontStyle: "italic" }}>{"📝"} {img.prompt.substring(0, 180)}{img.prompt.length > 180 ? "..." : ""}</div>}
                     </>
                   ) : (
                     <div style={{ padding: 20, background: "var(--bg-tertiary)", borderRadius: 6, textAlign: "center", fontSize: 12, color: "var(--accent-red)" }}>
@@ -1300,10 +1314,10 @@ function DraftViewer({ draft, onBack }) {
           <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
             <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>{"🎨"}</div>
             <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có ảnh sections</h3>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI tự động chọn H2 trọng tâm và tạo ảnh minh họa sắc nét (mặc định 1 ảnh Section/bài, tùy chỉnh 1–3 ảnh tại Cài đặt).</p>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI đọc trực tiếp nội dung dưới thẻ H2 trọng tâm để tạo ảnh minh họa sắc nét, đúng ngữ cảnh bài viết (mặc định 1 ảnh Section/bài).</p>
             <ErrorAlert stepKey="sections" />
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("sections", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
+              <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("sections", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tạo & gắn đủ ảnh (Thumbnail + Section)</button>
               <button className="btn btn-secondary btn-sm" disabled={!(outline.title || outline.outline?.length) || processingStep} onClick={() => runStep("sections", () => api.generateDraftSectionImages(d.id))}>{"✨"} Chỉ tạo ảnh sections</button>
               <button className="btn btn-secondary btn-sm" onClick={async () => { await api.updateDraft(d.id, { pipeline: { ...p, sections: { status: "done", images: [], skipped: true } } }); const updated = await api.getDraft(d.id); setD(updated); }}>{"⏭️"} Bỏ qua</button>
             </div>
