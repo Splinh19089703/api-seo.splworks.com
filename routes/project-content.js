@@ -1701,72 +1701,56 @@ router.post("/:projectId/articles/:articleId/thumbnail", async (req, res) => {
       .slice(0, 6)
       .join(", ");
 
-    // Extract a preview from actual content if available
-    let contentPreview = "";
-    if (contentData.html) {
-      contentPreview = contentData.html
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .substring(0, 300);
-    }
+    const imagePrompt = await aiService.buildContextualImagePrompt(
+      {
+        imageType: "thumbnail",
+        title: articleTitle,
+        keyword,
+        niche,
+        targetAudience: research.targetAudience || "",
+        searchIntent: article.searchIntent || research.searchIntent || "",
+        contentAngle: article.contentAngle || research.contentAngle || "",
+        sectionHeadings,
+        keyPoints,
+        html: contentData.html || "",
+      },
+      settings,
+      { apiKeys, userId: req.userId, skipCache: true }
+    );
 
-    let imagePrompt;
-    try {
-      const promptResult = await aiService.generate(
-        `You are a visual director for a blog. Based on this article, create a SHORT but HIGHLY SPECIFIC image prompt (max 30 words, in English) for a blog thumbnail.
-
-ARTICLE TITLE: "${articleTitle}"
-KEYWORD: "${keyword}"
-NICHE/INDUSTRY: "${niche}"
-TARGET AUDIENCE: ${research.targetAudience || "Vietnamese readers"}
-MAIN SECTIONS: ${sectionHeadings || "N/A"}
-KEY POINTS: ${keyPoints || "N/A"}
-${contentPreview ? `CONTENT PREVIEW: ${contentPreview}` : ""}
-
-Rules:
-- The image MUST visually represent the SPECIFIC topic of this article, not a generic concept
-- Be CONCRETE and SPECIFIC. Examples:
-  • For "Xe điện VinFast VF8 2024" → "sleek white VinFast VF8 electric SUV on modern Vietnamese highway, cinematic lighting"
-  • For "Cách trồng cà chua tại nhà" → "fresh ripe tomatoes growing in a home garden pot on sunny balcony, close-up macro"  
-  • For "Top 10 laptop văn phòng" → "modern slim laptop on minimalist desk with coffee cup, productivity workspace, soft natural light"
-- Style: professional photo or high-quality 3D render, bright clean lighting
-- NO text, NO watermarks, NO human faces, NO logos
-- Include lighting/mood descriptor (e.g. "warm golden hour", "soft studio light", "dramatic contrast")
-
-Return ONLY the prompt, nothing else.`,
-        settings,
-        { apiKeys },
-      );
-      imagePrompt = promptResult
-        .trim()
-        .replace(/^["']|["']$/g, "")
-        .replace(/\n/g, " ")
-        .substring(0, 400);
-    } catch (e) {
-      // Fallback: build a more descriptive prompt directly
-      imagePrompt = `Professional high quality photo representing "${articleTitle}", ${niche ? `${niche} industry, ` : ""}modern clean design, bright studio lighting, detailed, no text, no watermark`;
-    }
-
-    // Step 2: Generate image
-    const imageUrl = await aiService.generateImage(imagePrompt, settings, {
-      width: 1200,
-      height: 630,
+    // Step 2: Generate HD 1600x900 image
+    const thumbOpts = {
+      width: 1600,
+      height: 900,
       apiKeys,
+      userId: req.userId,
       imageType: "thumbnail",
       searchQuery: `${keyword} ${articleTitle}`,
       fallbackQuery: keyword,
-    });
+    };
+    const imageUrl = await aiService.generateImage(imagePrompt, settings, thumbOpts);
 
-    // Update article with thumbnail URL
+    // Update article with thumbnail URL & model info
     await storage.update("articles", req.params.articleId, {
       pipeline: {
         ...article.pipeline,
-        thumbnail: { status: "done", url: imageUrl, prompt: imagePrompt },
+        thumbnail: {
+          status: "done",
+          url: imageUrl,
+          prompt: imagePrompt,
+          usedProvider: thumbOpts.usedImageProvider,
+          usedModel: thumbOpts.usedImageModel,
+        },
       },
     });
 
-    res.json({ success: true, url: imageUrl, prompt: imagePrompt });
+    res.json({
+      success: true,
+      url: imageUrl,
+      prompt: imagePrompt,
+      usedProvider: thumbOpts.usedImageProvider,
+      usedModel: thumbOpts.usedImageModel,
+    });
   } catch (error) {
     // Mark as failed
     const article = await storage.getByIdForUser("articles", req.params.articleId, req.userId);
@@ -1891,6 +1875,7 @@ router.post(
       const sectionImages = [];
       const usedImageUrls = new Set();
       if (article.pipeline?.thumbnail?.url) usedImageUrls.add(article.pipeline.thumbnail.url);
+      const currentHtml = article.pipeline?.content?.data?.html || "";
 
       // Generate image for selected sections
       for (const section of selectedSections) {
@@ -1901,52 +1886,34 @@ router.post(
             .map((s) => s.heading)
             .join(", ");
 
-          // Generate specific prompt for this section
-          let sectionPrompt;
-          try {
-            const promptResult = await aiService.generate(
-              `You are a visual director. Create a SHORT, SPECIFIC image prompt (max 25 words, English) for a blog section illustration.
-
-ARTICLE: "${articleTitle}"
-SECTION HEADING: "${sectionHeading}"
-KEY POINTS: ${sectionKeyPoints || "N/A"}
-SUBSECTIONS: ${subsectionHeadings || "N/A"}
-NICHE: "${niche}"
-
-Rules:
-- The image MUST visually represent THIS SPECIFIC SECTION's content
-- Be CONCRETE (e.g. for section "Cách bảo dưỡng pin" → "close-up lithium battery with maintenance tools, clean workshop, soft lighting")
-- Style: professional photo/illustration, clean and modern
-- NO text, NO watermarks, NO faces, NO logos
-- Different from thumbnail - focus on section-specific detail
-
-Return ONLY the prompt.`,
-              settings,
-              { apiKeys },
-            );
-            sectionPrompt = promptResult
-              .trim()
-              .replace(/^["']|["']$/g, "")
-              .replace(/\n/g, " ")
-              .substring(0, 300);
-          } catch (e) {
-            sectionPrompt = `Professional illustration of ${sectionHeading.replace(/^H[23]:\s*/i, "")}, ${niche ? `${niche} context, ` : ""}clean modern style, bright lighting, no text`;
-          }
-
-          // Generate the image
-          const imageUrl = await aiService.generateImage(
-            sectionPrompt,
-            settings,
+          const sectionPrompt = await aiService.buildContextualImagePrompt(
             {
-              width: 800,
-              height: 450,
-              apiKeys,
               imageType: "section",
-              searchQuery: `${keyword} ${sectionHeading}`,
-              fallbackQuery: keyword,
-              excludeUrls: usedImageUrls,
+              title: articleTitle,
+              keyword,
+              niche,
+              searchIntent: article.searchIntent || research.searchIntent || "",
+              contentAngle: article.contentAngle || research.contentAngle || "",
+              sectionHeading,
+              keyPoints: [sectionKeyPoints, subsectionHeadings].filter(Boolean).join(" | "),
+              thumbnailPrompt: article.pipeline?.thumbnail?.prompt || "",
+              html: currentHtml,
             },
+            settings,
+            { apiKeys, userId: req.userId, skipCache: true }
           );
+
+          const secOpts = {
+            width: 1440,
+            height: 810,
+            apiKeys,
+            userId: req.userId,
+            imageType: "section",
+            searchQuery: `${keyword} ${sectionHeading}`,
+            fallbackQuery: keyword,
+            excludeUrls: usedImageUrls,
+          };
+          const imageUrl = await aiService.generateImage(sectionPrompt, settings, secOpts);
           if (imageUrl) usedImageUrls.add(imageUrl);
 
           sectionImages.push({
@@ -1954,6 +1921,8 @@ Return ONLY the prompt.`,
             prompt: sectionPrompt,
             url: imageUrl,
             status: "done",
+            usedProvider: secOpts.usedImageProvider,
+            usedModel: secOpts.usedImageModel,
           });
 
           console.log(
@@ -2152,33 +2121,64 @@ router.post("/:projectId/articles/:articleId/auto-attach-images", async (req, re
     const outline = article.pipeline?.outline?.data || {};
     const research = article.pipeline?.research?.data || {};
     const articleTitle = outline.title || research.suggestedTitle || article.title || keyword;
+    const project = await storage.getByIdForUser("projects", req.params.projectId, req.userId);
+    const niche = project?.niche || project?.name || "";
+    const currentHtml = article.pipeline?.content?.data?.html || "";
+    const sectionHeadings = (outline.sections || []).map(s => s.heading).filter(Boolean).join(", ");
+    const preferRealImages = Boolean(req.body?.preferRealImages) || settings?.aiProvider?.imageRouting === "google-search";
     const usedImageUrls = new Set();
+    let firstError = null;
 
-    // 1. Auto-find Copyright-Free Thumbnail
+    // 1. Auto-generate contextual Thumbnail using configured AI Provider (Muse / Gemini / CC0)
     let updatedThumbnail = article.pipeline?.thumbnail || {};
     try {
-      const thumbPrompt = `Professional photo representing "${articleTitle}", modern clean design, bright lighting, no text`;
-      const thumbUrl = await aiService.generateImage(thumbPrompt, settings, {
-        width: 1200,
-        height: 630,
+      const thumbPrompt = preferRealImages
+        ? `Editorial photograph representing "${articleTitle}"`
+        : await aiService.buildContextualImagePrompt(
+            {
+              imageType: "thumbnail",
+              title: articleTitle,
+              keyword,
+              niche,
+              targetAudience: research.targetAudience || "",
+              searchIntent: article.searchIntent || research.searchIntent || "",
+              contentAngle: article.contentAngle || research.contentAngle || "",
+              sectionHeadings,
+              html: currentHtml,
+            },
+            settings,
+            { apiKeys, userId: req.userId, skipCache: true }
+          );
+      const thumbOpts = {
+        width: 1600,
+        height: 900,
         apiKeys,
+        userId: req.userId,
         imageType: "thumbnail",
-        preferRealImages: true,
+        preferRealImages,
         searchQuery: `${keyword} ${articleTitle}`,
         fallbackQuery: keyword,
         excludeUrls: usedImageUrls,
-      });
+      };
+      const thumbUrl = await aiService.generateImage(thumbPrompt, settings, thumbOpts);
       if (thumbUrl) {
         usedImageUrls.add(thumbUrl);
-        updatedThumbnail = { status: "done", url: thumbUrl, prompt: "Auto Copyright-Free Image" };
+        updatedThumbnail = {
+          status: "done",
+          url: thumbUrl,
+          prompt: preferRealImages ? "Auto Copyright-Free Image" : thumbPrompt,
+          usedProvider: thumbOpts.usedImageProvider,
+          usedModel: thumbOpts.usedImageModel,
+        };
       }
     } catch (e) {
+      firstError = e.message;
+      updatedThumbnail = { status: "failed", url: null, error: e.message };
       console.warn("[Article-AutoAttachImages] Thumbnail error:", e.message);
     }
 
-    // 2. Auto-find Copyright-Free Section Images
+    // 2. Auto-generate contextual Section Image(s)
     let h2List = (outline.sections || []).map(s => s.heading).filter(Boolean);
-    const currentHtml = article.pipeline?.content?.data?.html || "";
     if (h2List.length === 0 && currentHtml) {
       h2List = (currentHtml.match(/<h2[^>]*>([\s\S]*?)<\/h2>/gi) || [])
         .map(h => h.replace(/<[^>]*>/g, "").trim())
@@ -2188,26 +2188,48 @@ router.post("/:projectId/articles/:articleId/auto-attach-images", async (req, re
 
     const sectionImages = [];
     for (const h2Text of selectedH2s) {
+      const cleanH2 = h2Text.replace(/^H[23]:\s*/i, "");
       try {
-        const sp = `Professional illustration of ${h2Text.replace(/^H[23]:\s*/i, "")}, clean modern style, bright lighting, no text`;
-        const url = await aiService.generateImage(sp, settings, {
-          width: 800,
-          height: 450,
+        const sp = preferRealImages
+          ? `Editorial illustration of ${cleanH2}`
+          : await aiService.buildContextualImagePrompt(
+              {
+                imageType: "section",
+                title: articleTitle,
+                keyword,
+                niche,
+                searchIntent: article.searchIntent || research.searchIntent || "",
+                contentAngle: article.contentAngle || research.contentAngle || "",
+                sectionHeading: cleanH2,
+                thumbnailPrompt: updatedThumbnail?.prompt || "",
+                html: currentHtml,
+              },
+              settings,
+              { apiKeys, userId: req.userId, skipCache: true }
+            );
+        const secOpts = {
+          width: 1440,
+          height: 810,
           apiKeys,
+          userId: req.userId,
           imageType: "section",
-          preferRealImages: true,
-          searchQuery: `${keyword} ${h2Text}`,
+          preferRealImages,
+          searchQuery: `${keyword} ${cleanH2}`,
           fallbackQuery: keyword,
           excludeUrls: usedImageUrls,
-        });
+        };
+        const url = await aiService.generateImage(sp, settings, secOpts);
         if (url) usedImageUrls.add(url);
         sectionImages.push({
           sectionHeading: h2Text,
-          prompt: "Auto Copyright-Free Image",
+          prompt: preferRealImages ? "Auto Copyright-Free Image" : sp,
           url,
           status: "done",
+          usedProvider: secOpts.usedImageProvider,
+          usedModel: secOpts.usedImageModel,
         });
       } catch (e) {
+        if (!firstError) firstError = e.message;
         sectionImages.push({
           sectionHeading: h2Text,
           prompt: null,
@@ -2216,6 +2238,17 @@ router.post("/:projectId/articles/:articleId/auto-attach-images", async (req, re
           error: e.message,
         });
       }
+    }
+
+    if (updatedThumbnail.status === "failed" && !sectionImages.some(i => i.status === "done")) {
+      await storage.update("articles", req.params.articleId, {
+        pipeline: {
+          ...article.pipeline,
+          thumbnail: updatedThumbnail,
+          sections: { status: "failed", images: sectionImages, error: firstError },
+        },
+      });
+      return res.status(400).json({ error: firstError || "Không thể tạo ảnh. Vui lòng kiểm tra cấu hình AI Provider / API Key." });
     }
 
     // 3. Auto-embed into article HTML & re-validate QC
@@ -2821,40 +2854,54 @@ ${CREATIVE_RULES}`;
     if (updatedThumbnail?.url) usedImageUrls.add(updatedThumbnail.url);
 
     if (req.body.autoImages !== false) {
-      // 1. Auto Thumbnail if missing (1 crisp image)
+      const sectionHeadings = (outline.sections || []).map(s => s.heading).filter(Boolean).join(", ");
+      const niche = project?.niche || project?.name || "";
+
+      // 1. Auto Thumbnail if missing (1 crisp image grounded in actual article content)
       if (!updatedThumbnail?.url) {
         try {
-          let thumbPrompt;
-          try {
-            const pr = await aiService.generate(
-              `Create a SHORT, CONCRETE English image prompt (max 28 words) for a blog featured thumbnail about "${articleTitle}". Editorial photography or modern clean 3D studio scene, balanced 16:9 composition, crisp lighting, NO text, NO watermarks, NO logos, NO human faces. Return ONLY the prompt.`,
-              settings,
-              { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
-            );
-            thumbPrompt = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 380);
-          } catch {
-            thumbPrompt = `Editorial high-resolution photograph representing "${articleTitle}", modern clean design, bright studio lighting, no text, no watermark`;
-          }
-          const thumbUrl = await aiService.generateImage(thumbPrompt, settings, {
-            width: 1200,
-            height: 630,
+          const thumbPrompt = await aiService.buildContextualImagePrompt(
+            {
+              imageType: "thumbnail",
+              title: articleTitle,
+              keyword,
+              niche,
+              searchIntent: article.searchIntent || "",
+              contentAngle: article.contentAngle || "",
+              sectionHeadings,
+              html: htmlContent,
+            },
+            settings,
+            { apiKeys, userId: req.userId }
+          );
+          const thumbOpts = {
+            width: 1600,
+            height: 900,
             apiKeys,
             userId: req.userId,
             imageType: "thumbnail",
             searchQuery: `${keyword} ${articleTitle}`,
             fallbackQuery: keyword,
             excludeUrls: usedImageUrls,
-          });
+          };
+          const thumbUrl = await aiService.generateImage(thumbPrompt, settings, thumbOpts);
           if (thumbUrl) {
             usedImageUrls.add(thumbUrl);
-            updatedThumbnail = { status: "done", url: thumbUrl, prompt: thumbPrompt };
+            updatedThumbnail = {
+              status: "done",
+              url: thumbUrl,
+              prompt: thumbPrompt,
+              usedProvider: thumbOpts.usedImageProvider,
+              usedModel: thumbOpts.usedImageModel,
+            };
           }
         } catch (e) {
           console.warn("[Project-Content] Auto-thumbnail skipped:", e.message);
+          updatedThumbnail = { status: "failed", url: null, error: e.message };
         }
       }
 
-      // 2. Auto Section Image(s) if missing (defaults to 1 crisp image at the key middle H2)
+      // 2. Auto Section Image(s) if missing (defaults to 1 crisp image grounded in actual H2 paragraph text)
       if (!updatedSections?.images?.some(i => i.status === "done" && i.url)) {
         try {
           let h2List = (outline.sections || []).map(s => s.heading).filter(Boolean);
@@ -2869,33 +2916,40 @@ ${CREATIVE_RULES}`;
           for (const h2Text of selectedH2s) {
             const cleanH2 = h2Text.replace(/^H[23]:\s*/i, "");
             try {
-              let sp;
-              try {
-                const pr = await aiService.generate(
-                  `Create a SHORT, CONCRETE English image prompt (max 25 words) illustrating blog section "${cleanH2}" in article "${articleTitle}". Distinct angle from thumbnail, editorial photo, crisp lighting, NO text, NO watermarks, NO logos, NO faces. Return ONLY the prompt.`,
-                  settings,
-                  { apiKeys, skipTone: true, skipAntiAi: true, userId: req.userId },
-                );
-                sp = pr.trim().replace(/^["']|["']$/g, "").replace(/\n/g, " ").substring(0, 320);
-              } catch {
-                sp = `Professional editorial illustration of ${cleanH2}, clean modern style, bright lighting, no text, no watermark`;
-              }
-              const url = await aiService.generateImage(sp, settings, {
-                width: 1200,
-                height: 675,
+              const sp = await aiService.buildContextualImagePrompt(
+                {
+                  imageType: "section",
+                  title: articleTitle,
+                  keyword,
+                  niche,
+                  searchIntent: article.searchIntent || "",
+                  contentAngle: article.contentAngle || "",
+                  sectionHeading: cleanH2,
+                  thumbnailPrompt: updatedThumbnail?.prompt || "",
+                  html: htmlContent,
+                },
+                settings,
+                { apiKeys, userId: req.userId }
+              );
+              const secOpts = {
+                width: 1440,
+                height: 810,
                 apiKeys,
                 userId: req.userId,
                 imageType: "section",
                 searchQuery: `${keyword} ${cleanH2}`,
                 fallbackQuery: keyword,
                 excludeUrls: usedImageUrls,
-              });
+              };
+              const url = await aiService.generateImage(sp, settings, secOpts);
               if (url) usedImageUrls.add(url);
               autoImgs.push({
                 sectionHeading: h2Text,
                 prompt: sp,
                 url,
                 status: "done",
+                usedProvider: secOpts.usedImageProvider,
+                usedModel: secOpts.usedImageModel,
               });
             } catch (e) {
               autoImgs.push({

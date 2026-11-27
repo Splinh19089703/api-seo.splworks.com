@@ -193,8 +193,8 @@ class AiService {
     const apiKeys = options.apiKeys || [];
     const stream = options.stream || false;
 
-    // Lấy cài đặt cache
-    const enableCache = settings.aiProvider?.enableCache !== false;
+    // Lấy cài đặt cache (cho phép bỏ qua cache khi người dùng bấm Tạo lại qua options.skipCache)
+    const enableCache = settings.aiProvider?.enableCache !== false && !options.skipCache;
     const cacheTtl = settings.aiProvider?.cacheTtl || 86400; // mặc định 24h
 
     // Inject current date context, corporate tone standards and anti-AI footprint rules
@@ -465,6 +465,141 @@ class AiService {
   }
 
   /**
+   * Extract clean plain-text intro & section-specific paragraph excerpts from article HTML
+   * so image prompt generation understands the EXACT meaning & real-world context of the article/H2.
+   */
+  extractArticleContextExcerpts(html = "", sectionHeading = "") {
+    if (!html || typeof html !== "string") {
+      return { introExcerpt: "", sectionExcerpt: "" };
+    }
+    const strippedFigures = html
+      .replace(/<figure[\s\S]*?<\/figure>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ");
+
+    const toPlain = (s) =>
+      String(s || "")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const firstH2Idx = strippedFigures.search(/<h2[\s>]/i);
+    const introHtml = firstH2Idx > 0 ? strippedFigures.substring(0, firstH2Idx) : strippedFigures;
+    const introExcerpt = toPlain(introHtml).substring(0, 500);
+
+    let sectionExcerpt = "";
+    if (sectionHeading) {
+      const cleanHeading = String(sectionHeading)
+        .replace(/^H[23]:\s*/i, "")
+        .replace(/^(?:phần|chương|bước|mục)\s*\d+[:.\s-]*/i, "")
+        .replace(/^(?:[IVXLC]+|\d+(?:\.\d+)*)[:.)\s-]+/i, "")
+        .trim();
+      if (cleanHeading) {
+        const escaped = cleanHeading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const secRegex = new RegExp(`<h2[^>]*>[\\s\\S]*?${escaped}[\\s\\S]*?<\\/h2>([\\s\\S]*?)(?=<h2[\\s>]|$)`, "i");
+        const match = strippedFigures.match(secRegex);
+        if (match && match[1]) {
+          sectionExcerpt = toPlain(match[1]).substring(0, 600);
+        }
+      }
+    }
+
+    return { introExcerpt, sectionExcerpt };
+  }
+
+  /**
+   * Craft a rich, sharp, context-grounded English art-direction prompt (65-115 words)
+   * tailored for agentic & DiT image models (Meta Muse Image, Gemini Flash Image, FLUX.2, GPT Image).
+   */
+  async buildContextualImagePrompt(ctx = {}, settings = {}, options = {}) {
+    const {
+      imageType = "thumbnail",
+      title = "",
+      keyword = "",
+      sectionHeading = "",
+      sectionHeadings = "",
+      keyPoints = "",
+      niche = "",
+      targetAudience = "",
+      searchIntent = "",
+      contentAngle = "",
+      html = "",
+      thumbnailPrompt = "",
+    } = ctx;
+
+    const cleanTitle = String(title || keyword || "").trim();
+    const cleanSection = String(sectionHeading || "").replace(/^H[23]:\s*/i, "").trim();
+    const { introExcerpt, sectionExcerpt } = this.extractArticleContextExcerpts(html, cleanSection);
+
+    const isSection = imageType === "section" && Boolean(cleanSection);
+    const roleInstruction = isSection
+      ? `Create ONE detailed, photorealistic editorial image prompt (70-110 words, in English) illustrating THIS SPECIFIC BLOG SECTION.`
+      : `Create ONE detailed, photorealistic editorial hero thumbnail prompt (70-110 words, in English) capturing the core subject and real-world context of THIS ARTICLE.`;
+
+    const directorPrompt = `You are a Senior Editorial Art Director creating a bespoke image prompt for Meta Muse Image (an advanced reasoning photography/visual model).
+${roleInstruction}
+
+=== ARTICLE CONTEXT ===
+- ARTICLE TITLE: "${cleanTitle}"
+- PRIMARY KEYWORD: "${keyword || cleanTitle}"
+${niche ? `- INDUSTRY / NICHE: "${niche}"` : ""}
+${searchIntent || contentAngle ? `- INTENT / ANGLE: ${[searchIntent, contentAngle].filter(Boolean).join(" / ")}` : ""}
+${targetAudience ? `- TARGET AUDIENCE: ${targetAudience}` : ""}
+${sectionHeadings ? `- ARTICLE OUTLINE (H2s): ${sectionHeadings}` : ""}
+${keyPoints ? `- KEY POINTS: ${keyPoints}` : ""}
+${introExcerpt ? `- ARTICLE OPENING EXCERPT: "${introExcerpt}"` : ""}
+${isSection ? `- TARGET SECTION HEADING: "${cleanSection}"` : ""}
+${isSection && sectionExcerpt ? `- ACTUAL WRITTEN CONTENT OF THIS SECTION: "${sectionExcerpt}"` : ""}
+${isSection && thumbnailPrompt ? `- ALREADY USED THUMBNAIL SCENE (DO NOT REPEAT THIS ANGLE/COMPOSITION): "${thumbnailPrompt.substring(0, 220)}"` : ""}
+
+=== STRICT ART DIRECTION RULES ===
+1. SEMANTIC ACCURACY (ĐÚNG NGỮ NGHĨA BÀI VIẾT):
+   - Read the Vietnamese title, section heading, and actual written excerpt carefully to understand the TRUE real-world subject, industry workflow, product, or technical concept.
+   - NEVER translate Vietnamese idioms or abstract business words literally (e.g., for "chi phí ẩn" or "bảng giá thiết kế web", DO NOT draw magnifying glasses on coins or paper clipboards; instead depict a modern web engineering studio monitor showing clean website UI wireframes, Core Web Vitals speed gauges, and server architecture).
+2. CONTEXTUAL & CULTURAL FIT (ĐÚNG NGỮ CẢNH THỰC TẾ):
+   - Unless the article explicitly discusses a foreign country, ground the environment, architecture, streetscape, interior, props, and any people naturally in a contemporary Vietnamese / modern Southeast Asian real-world setting (avoid snowy European streets, American suburban houses, or generic Western stock clichés).
+   - If human presence fits the topic (e.g., technician, doctor, consultant, artisan, customer), show natural candid action (over-the-shoulder, hands operating real tools/devices, or authentic environmental medium shot) rather than stiff posed stock portraits.
+3. VISUAL CLARITY & OPTICAL SHARPNESS (SIÊU NÉT):
+   - Specify concrete foreground subject, mid-ground action/interface, background environment, color palette, and lighting mood.
+   - Specify crisp 16:9 widescreen framing, shot on full-frame mirrorless camera, 35mm f/2.8 prime lens, tack-sharp focus on main subject, crisp micro-contrast, realistic material textures, natural editorial lighting.
+   - NO watermarks, NO brand logos, NO big poster title text overlays, NO gibberish/garbled letters on screens (any screen UI must use clean visual charts, wireframes, or photography without messy text).
+
+Return ONLY the final English image prompt (1 single paragraph, 70-110 words), no quotes, no labels, no explanation.`;
+
+    try {
+      const rawResult = await this.generate(directorPrompt, settings, {
+        apiKeys: options.apiKeys || [],
+        userId: options.userId,
+        skipTone: true,
+        skipAntiAi: true,
+        skipCache: Boolean(options.skipCache),
+      });
+      const cleaned = String(rawResult || "")
+        .trim()
+        .replace(/^```[a-z]*\s*/i, "")
+        .replace(/```$/i, "")
+        .replace(/^(?:prompt|image prompt)\s*:\s*/i, "")
+        .replace(/^["'“”]+|["'“”]+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (cleaned.length >= 35) {
+        return cleaned.substring(0, 950);
+      }
+    } catch (err) {
+      console.warn("[AI-ImagePrompt] Fallback prompt builder used:", err.message);
+    }
+
+    // Intelligent contextual fallback if text LLM fails
+    const visualCue = this._extractEnglishVisualKeywords("", `${cleanTitle} ${cleanSection} ${niche}`);
+    const focusTopic = isSection ? `${cleanSection} (in the context of ${cleanTitle})` : cleanTitle;
+    return `High-resolution 16:9 editorial commercial photograph authentically illustrating "${focusTopic}", featuring ${visualCue} in a contemporary Vietnamese professional environment, concrete subject details, balanced widescreen composition, shot on 35mm f/2.8 lens, tack-sharp focus, crisp realistic textures, natural soft studio and daylight lighting, clean uncluttered background, no watermarks, no logos, no text overlays.`;
+  }
+
+  /**
    * Extract concise 4-5 word English visual query from AI image prompt or Vietnamese topic for CC0/Royalty-Free stock search
    */
   _extractEnglishVisualKeywords(prompt, extraContext = "") {
@@ -479,35 +614,35 @@ class AiService {
       "watermarks", "high", "quality", "render", "blog", "section", "thumbnail", "cinematic",
       "soft", "natural", "light", "warm", "golden", "hour", "dramatic", "contrast", "close",
       "up", "macro", "minimalist", "view", "showing", "featuring", "background", "concept",
-      "no", "without", "faces", "human", "logos", "logo", "sleek", "fresh", "vibrant"
+      "no", "without", "faces", "human", "logos", "logo", "sleek", "fresh", "vibrant", "editorial",
+      "commercial", "widescreen", "shot", "lens", "focus", "crisp", "textures", "contemporary"
     ]);
 
-    // Only keep pure ASCII words that are not fragments of accented Vietnamese words
     const asciiWords = String(prompt || "")
       .replace(/[",.;:!?()[\]{}/\\|-]/g, " ")
       .split(/\s+/)
       .map(w => w.trim())
       .filter(w => /^[a-zA-Z]{3,}$/.test(w) && !stopWords.has(w.toLowerCase()));
 
-    // Map Vietnamese topics/headings to concrete English visual keywords for Openverse/Wikimedia CC0 search
-    const lower = combined.toLowerCase();
+    // Map Vietnamese topics/headings using strict boundaries so English words like "workspace" never match "spa"
+    const lower = ` ${combined.toLowerCase()} `;
     const mappedVisuals = [];
     const topicRules = [
-      { re: /thiết kế web|lập trình web|website|trang web|giao diện|landing page|wordpress/i, kw: "web design laptop workspace" },
-      { re: /\bseo\b|từ khóa|lên top|search console|backlink|traffic|thứ hạng/i, kw: "seo analytics dashboard laptop" },
-      { re: /chi phí|báo giá|bảng giá|ngân sách|đầu tư|tiết kiệm|giá rẻ/i, kw: "business finance planning laptop" },
-      { re: /tốc độ|hiệu năng|tối ưu|bảo mật|hosting|server|máy chủ|tên miền|domain/i, kw: "server technology code monitor" },
+      { re: /thiết kế web|lập trình web|\bwebsite\b|trang web|giao diện|landing page|\bwordpress\b/i, kw: "web design monitor workspace" },
+      { re: /\bseo\b|từ khóa|lên top|search console|\bbacklink\b|\btraffic\b|thứ hạng/i, kw: "seo analytics dashboard laptop" },
+      { re: /chi phí|báo giá|bảng giá|ngân sách|đầu tư|tiết kiệm|giá rẻ/i, kw: "business analytics planning desk" },
+      { re: /tốc độ|hiệu năng|tối ưu|bảo mật|\bhosting\b|\bserver\b|máy chủ|tên miền|\bdomain\b/i, kw: "server technology code monitor" },
       { re: /thương mại điện tử|bán hàng|giỏ hàng|thanh toán|cửa hàng|shop online/i, kw: "ecommerce online shopping laptop" },
-      { re: /marketing|quảng cáo|thương hiệu|chiến lược|khách hàng|chuyển đổi/i, kw: "digital marketing analytics office" },
+      { re: /\bmarketing\b|quảng cáo|thương hiệu|chiến lược|khách hàng|chuyển đổi/i, kw: "digital marketing analytics office" },
       { re: /doanh nghiệp|công ty|đối tác|quy trình|tư vấn|dịch vụ|chuyên nghiệp/i, kw: "modern business office team" },
-      { re: /du lịch|khách sạn|resort|homestay|lữ hành|tour/i, kw: "travel resort hotel architecture" },
+      { re: /du lịch|khách sạn|\bresort\b|\bhomestay\b|lữ hành|\btour\b/i, kw: "travel resort hotel architecture" },
       { re: /hội an/i, kw: "Hoi An Vietnam lantern architecture" },
       { re: /đà nẵng/i, kw: "Da Nang Vietnam city bridge" },
-      { re: /nhà hàng|ẩm thực|quán ăn|cafe|cà phê|món ăn/i, kw: "modern restaurant food cafe" },
+      { re: /nhà hàng|ẩm thực|quán ăn|\bcafe\b|cà phê|món ăn/i, kw: "modern restaurant food cafe" },
       { re: /bất động sản|nhà đất|căn hộ|chung cư|biệt thự/i, kw: "modern real estate building architecture" },
       { re: /nội thất|kiến trúc|xây dựng|thi công|nhà ở/i, kw: "modern interior design architecture" },
       { re: /nha khoa|y tế|phòng khám|bệnh viện|sức khỏe|bác sĩ/i, kw: "modern medical clinic healthcare" },
-      { re: /thẩm mỹ|spa|làm đẹp|mỹ phẩm|chăm sóc da/i, kw: "beauty spa skincare wellness" },
+      { re: /thẩm mỹ|\bspa\b|làm đẹp|mỹ phẩm|chăm sóc da/i, kw: "beauty spa skincare wellness" },
       { re: /giáo dục|đào tạo|khóa học|học viện|sinh viên/i, kw: "education learning classroom laptop" },
       { re: /phần mềm|\bai\b|trí tuệ nhân tạo|công nghệ|chuyển đổi số|ứng dụng|mobile app/i, kw: "software technology coding workspace" },
     ];
@@ -518,11 +653,10 @@ class AiService {
       }
     }
 
-    if (asciiWords.length >= 2) {
-      return [...asciiWords.slice(0, 4), ...(mappedVisuals[0] ? mappedVisuals[0].split(" ").slice(0, 2) : [])].slice(0, 5).join(" ");
+    if (asciiWords.length >= 3) {
+      return asciiWords.slice(0, 5).join(" ");
     }
     if (mappedVisuals.length > 0) {
-      // Combine up to 2 matched rules so different H2 sections get distinct visual queries
       const words = [...new Set(mappedVisuals.slice(0, 2).join(" ").split(/\s+/))];
       return words.slice(0, 5).join(" ");
     }
@@ -1207,13 +1341,25 @@ class AiService {
    * @param {object} options - { width, height, apiKeys, imageType: 'thumbnail'|'section' }
    */
   async generateImage(prompt, settings, options = {}) {
-    const width = options.width || 1200;
-    const height = options.height || 630;
-    const apiKeys = options.apiKeys || [];
     const imageType = options.imageType || "thumbnail"; // 'thumbnail' or 'section'
+    const width = options.width || (imageType === "section" ? 1440 : 1600);
+    const height = options.height || (imageType === "section" ? 810 : 900);
+    const apiKeys = options.apiKeys || [];
     const filePrefix = imageType === "section" ? "section" : "thumb";
     const routingMode = settings?.aiProvider?.imageRouting || "auto-best";
     const errors = [];
+
+    // Guard when user explicitly selected Meta Muse Image or OpenRouter so it NEVER silently substitutes unrelated stock photos if key/credit is missing
+    if (!options.preferRealImages && (routingMode === "muse" || routingMode === "openrouter")) {
+      const hasActiveOrKey = apiKeys.some(k => k.provider === "openrouter" && k.active);
+      if (!hasActiveOrKey) {
+        throw new Error(
+          routingMode === "muse"
+            ? "Bạn đang chọn Meta Muse Image nhưng chưa có OpenRouter API Key đang bật. Vui lòng thêm OpenRouter Key tại Cài đặt → API Keys (hoặc đổi sang Auto-Best / Gemini Image Free)."
+            : "Chưa có OpenRouter API Key đang bật để tạo ảnh. Vui lòng thêm OpenRouter Key tại Cài đặt → API Keys."
+        );
+      }
+    }
 
     const ratio = width / height;
     let aspectRatio = "16:9";
@@ -1586,14 +1732,22 @@ class AiService {
           } catch (e) {
             const status = e.response?.status;
             const errMsg = e.response?.data?.error?.message || e.message;
+            // If OpenRouter returns auth or insufficient credits when user explicitly chose Muse/OpenRouter, fail fast with clear message!
+            if ((routingMode === "muse" || routingMode === "openrouter") && (status === 401 || status === 402 || status === 403)) {
+              await this._handleKeyError(orKey, e, "openrouter");
+              throw new Error(`OpenRouter (${imageModel}) từ chối tạo ảnh (${status}: ${errMsg}). Vui lòng kiểm tra API Key hoặc số dư OpenRouter.`);
+            }
             // If model prefers chat completions with modalities: ["image"], fallback to 3b; otherwise record key error
-            if (status === 404 || status === 400 || /chat|modalit/i.test(errMsg)) {
+            if (status === 404 || status === 400 || status === 405 || /chat|modalit/i.test(errMsg)) {
               console.warn(`[AI-Image] OpenRouter /v1/images rejected (${status}: ${errMsg}), retrying via multimodal /v1/chat/completions...`);
               shouldTryChatMultimodal = true;
             } else {
               await this._handleKeyError(orKey, e, "openrouter");
               errors.push(`OpenRouter Images (${imageModel}): ${errMsg}`);
               console.error(`[AI-Image] OpenRouter Images API failed:`, errMsg);
+              if (routingMode === "muse") {
+                throw new Error(`Meta Muse Image không thể tạo ảnh lúc này (${errMsg}). Vui lòng thử lại hoặc chuyển sang Auto-Best.`);
+              }
             }
           }
         }
@@ -1772,13 +1926,13 @@ class AiService {
 
         for (const cand of candidates.slice(0, 6)) {
           try {
-            const savedLocalUrl = await this.downloadAndStoreImage(cand.url, "google", cand.thumbUrl);
+            const savedLocalUrl = await this.downloadAndStoreImage(cand.url, filePrefix, cand.thumbUrl);
             recordUsedUrl(cand.url);
             if (cand.thumbUrl) recordUsedUrl(cand.thumbUrl);
+            markImageSuccess(null, "cc0-stock", cand.source || "CC0 Free");
             console.log(`[AI-Image] ✅ Auto-attached Copyright-Free Image (${cand.source}) → ${savedLocalUrl}`);
             return savedLocalUrl;
           } catch (dlErr) {
-            // Try next candidate if hotlink-blocked or invalid
             continue;
           }
         }
@@ -1792,7 +1946,7 @@ class AiService {
     const cleanPrompt = (options.searchQuery || options.fallbackQuery || prompt).replace(/[^\p{L}\p{N}\s,.-]/gu, "").substring(0, 200).trim();
     const searchKeywords = cleanPrompt.split(/[,.\s]+/).filter(w => w.length > 2).slice(0, 5).join(" ");
 
-    // 4a. Unsplash
+    // 5a. Unsplash
     const unsplashKey = apiKeys.find(k => k.provider === "unsplash" && k.active);
     if (unsplashKey) {
       try {
@@ -1802,8 +1956,10 @@ class AiService {
           timeout: 10000,
         });
         if (resp.data?.results?.[0]?.urls?.regular) {
+          const savedUrl = await persistGeneratedImage(resp.data.results[0].urls.regular);
+          markImageSuccess(unsplashKey, "unsplash", "Unsplash");
           console.log("[AI-Image] Unsplash success");
-          return resp.data.results[0].urls.regular;
+          return savedUrl;
         }
       } catch (e) {
         errors.push(`Unsplash: ${e.message}`);
@@ -1811,7 +1967,7 @@ class AiService {
       }
     }
 
-    // 4b. Pexels
+    // 5b. Pexels
     const pexelsKey = apiKeys.find(k => k.provider === "pexels" && k.active);
     if (pexelsKey) {
       try {
@@ -1822,8 +1978,10 @@ class AiService {
           timeout: 10000,
         });
         if (resp.data?.photos?.[0]?.src?.large) {
+          const savedUrl = await persistGeneratedImage(resp.data.photos[0].src.large);
+          markImageSuccess(pexelsKey, "pexels", "Pexels");
           console.log("[AI-Image] Pexels success");
-          return resp.data.photos[0].src.large;
+          return savedUrl;
         }
       } catch (e) {
         errors.push(`Pexels: ${e.message}`);
@@ -1831,7 +1989,7 @@ class AiService {
       }
     }
 
-    // 4c. Pixabay
+    // 5c. Pixabay
     const pixabayKey = apiKeys.find(k => k.provider === "pixabay" && k.active);
     if (pixabayKey) {
       try {
@@ -1841,8 +1999,10 @@ class AiService {
           timeout: 10000,
         });
         if (resp.data?.hits?.[0]?.largeImageURL) {
+          const savedUrl = await persistGeneratedImage(resp.data.hits[0].largeImageURL);
+          markImageSuccess(pixabayKey, "pixabay", "Pixabay");
           console.log("[AI-Image] Pixabay success");
-          return resp.data.hits[0].largeImageURL;
+          return savedUrl;
         }
       } catch (e) {
         errors.push(`Pixabay: ${e.message}`);
@@ -1850,16 +2010,12 @@ class AiService {
       }
     }
 
-    // ===== 5. FREE FALLBACKS — Pollinations.ai → Picsum.photos =====
-    // NOTE: Both services return dynamic URLs that change on each load.
-    // We MUST download the image and convert to base64 to keep it stable.
-
-    // Helper: download image and convert to base64 data URI
+    // ===== 6. FREE AI FALLBACK — Pollinations FLUX (NO random Picsum placeholder!) =====
     const downloadAsBase64 = async (url, timeoutMs = 60000) => {
       const resp = await axios.get(url, {
         timeout: timeoutMs,
         responseType: "arraybuffer",
-        maxContentLength: 5 * 1024 * 1024, // 5MB max
+        maxContentLength: 10 * 1024 * 1024,
         maxRedirects: 5,
       });
       const contentType = resp.headers["content-type"] || "image/jpeg";
@@ -1867,35 +2023,21 @@ class AiService {
       return `data:${contentType};base64,${base64}`;
     };
 
-    // 5a. Pollinations.ai (free, AI-generated, no API key)
     try {
-      const encodedPrompt = encodeURIComponent(prompt.substring(0, 500));
-      const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${width}&height=${height}&nologo=true&seed=${Date.now()}`;
-      console.log(`[AI-Image] Trying Pollinations.ai fallback...`);
+      const encodedPrompt = encodeURIComponent(prompt.substring(0, 650));
+      const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${width}&height=${height}&model=flux&nologo=true&seed=${Date.now()}`;
+      console.log(`[AI-Image] Trying Pollinations FLUX fallback...`);
 
       const base64DataUri = await downloadAsBase64(pollinationsUrl, 90000);
-      const pollinUrl = imageStore.normalizeImageUrl(base64DataUri, 'pollinations');
-      console.log(`[AI-Image] Pollinations.ai success → ${pollinUrl}`);
+      const pollinUrl = imageStore.normalizeImageUrl(base64DataUri, filePrefix);
+      markImageSuccess(null, "pollinations", "flux");
+      console.log(`[AI-Image] Pollinations FLUX success → ${pollinUrl}`);
       return pollinUrl;
     } catch (e) {
       errors.push(`Pollinations.ai: ${e.message}`);
       console.error(`[AI-Image] Pollinations.ai failed:`, e.message);
     }
 
-    // 5b. Picsum.photos (reliable placeholder, always works)
-    try {
-      const picsumUrl = `https://picsum.photos/${width}/${height}`;
-      console.log(`[AI-Image] Trying Picsum.photos fallback...`);
-
-      const base64DataUri = await downloadAsBase64(picsumUrl, 15000);
-      const picsumSavedUrl = imageStore.normalizeImageUrl(base64DataUri, 'picsum');
-      console.log(`[AI-Image] Picsum.photos success → ${picsumSavedUrl}`);
-      return picsumSavedUrl;
-    } catch (e) {
-      errors.push(`Picsum: ${e.message}`);
-    }
-
-    // Final error (should rarely reach here since picsum is very reliable)
     const allErrors = errors.join("; ");
     console.error("[AI-Image] All providers failed:", allErrors);
     throw new Error(`Tất cả provider tạo ảnh đều thất bại. ${allErrors}`);
