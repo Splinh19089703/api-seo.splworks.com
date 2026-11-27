@@ -531,15 +531,18 @@ function AiProviderSection() {
     { id: "openrouter", label: "🔀 OpenRouter", desc: "300+ models", badge: "🟢" },
   ];
   const imageRoutingModes = [
-    { id: "auto-best", label: "🎨 Auto-Best", desc: "Imagen → GPT Image → Auto Ảnh Thực Tế (Không bản quyền)", badge: "🏆" },
-    { id: "google-search", label: "🔍 Auto Ảnh Thực Tế (CC0/Free)", desc: "Tự động tìm & gắn ảnh chuẩn chủ đề không bản quyền (Openverse CC0, Wikimedia, Google/Bing CC)", badge: "🟢 FREE" },
-    { id: "gemini", label: "💎 Gemini", desc: "Imagen / Gemini Native", badge: "🟢 FREE" },
-    { id: "openai", label: "🟢 OpenAI", desc: "GPT Image / DALL-E", badge: "💰" },
-    { id: "openrouter", label: "🔀 OpenRouter", desc: "Via OpenRouter API", badge: "🟢" },
+    { id: "auto-best", label: "🎨 Auto-Best (Đề xuất)", desc: "Gemini Image (Free) → Meta Muse Image → Ảnh thực tế CC0", badge: "🏆 Đề xuất" },
+    { id: "muse", label: "✨ Meta Muse Image", desc: "Tạo ảnh siêu nét, chuẩn bố cục bằng Meta Muse (~$0.01/ảnh qua OpenRouter)", badge: "🔥 $0.01" },
+    { id: "auto-free", label: "🆓 Auto-Free AI", desc: "Gemini Flash Image (Free) → 9Router Free → Ảnh thực tế CC0", badge: "🟢 FREE" },
+    { id: "google-search", label: "🔍 Auto Ảnh Thực Tế (CC0/Free)", desc: "Tự động tìm & gắn ảnh chuẩn chủ đề không bản quyền (Openverse CC0, Wikimedia)", badge: "🟢 FREE" },
+    { id: "gemini", label: "💎 Chỉ Gemini Image", desc: "Nano Banana (gemini-2.5-flash-image) / Imagen 4.0", badge: "🟢 FREE" },
+    { id: "openrouter", label: "🔀 OpenRouter Tuỳ chọn", desc: "Meta Muse, Gemini Image, FLUX.2, GPT Image...", badge: "🟢" },
+    { id: "openai", label: "🟢 OpenAI GPT Image", desc: "GPT Image 1.5 / GPT Image 1", badge: "💰" },
   ];
 
   const currentTextRouting = aiProvider.textRouting || (aiProvider.mode === "fallback" ? null : aiProvider.mode) || "auto-free";
   const currentImageRouting = aiProvider.imageRouting || "auto-best";
+  const currentSectionImageCount = Number(aiProvider.sectionImageCount) || 1;
 
   return (
     <div>
@@ -630,7 +633,7 @@ function AiProviderSection() {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>{m.label}</div>
-                <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, background: m.badge.includes("FREE") ? "rgba(16,185,129,0.15)" : m.badge.includes("💰") ? "rgba(245,158,11,0.15)" : "rgba(59,130,246,0.15)", color: m.badge.includes("FREE") ? "var(--accent-green)" : m.badge.includes("💰") ? "#f59e0b" : "var(--accent-blue)" }}>
+                <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, background: m.badge.includes("FREE") ? "rgba(16,185,129,0.15)" : m.badge.includes("💰") || m.badge.includes("🔥") ? "rgba(245,158,11,0.15)" : "rgba(59,130,246,0.15)", color: m.badge.includes("FREE") ? "var(--accent-green)" : m.badge.includes("💰") || m.badge.includes("🔥") ? "#f59e0b" : "var(--accent-blue)" }}>
                   {m.badge}
                 </span>
               </div>
@@ -640,12 +643,38 @@ function AiProviderSection() {
             </div>
           ))}
         </div>
+
+        {/* Section image count per article */}
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 12 }}>Số ảnh Section tự động mỗi bài</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              Mỗi bài viết tự động tạo <strong>1 ảnh Thumbnail (1200×630)</strong> + số ảnh Section chèn vào H2 trọng tâm
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {[
+              { count: 1, label: "1 ảnh (Đề xuất)" },
+              { count: 2, label: "2 ảnh" },
+              { count: 3, label: "3 ảnh" },
+            ].map((opt) => (
+              <button
+                key={opt.count}
+                type="button"
+                className={`btn btn-sm ${currentSectionImageCount === opt.count ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => updateAiSettings({ sectionImageCount: opt.count })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Cost Estimate */}
       <div className="card" style={{ marginBottom: 16, padding: 14, background: "rgba(16,185,129,0.05)", border: "1px solid rgba(16,185,129,0.15)" }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--accent-green)" }}>
-          💰 Chi phí ước tính
+          💰 Chi phí ước tính ({1 + currentSectionImageCount} ảnh/bài: 1 Thumbnail + {currentSectionImageCount} Section)
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, fontSize: 12 }}>
           <div>
@@ -662,8 +691,12 @@ function AiProviderSection() {
           </div>
           <div>
             <div style={{ color: "var(--text-muted)" }}>10 bài + ảnh AI</div>
-            <div style={{ fontWeight: 600, color: currentImageRouting === "auto-best" || currentImageRouting === "gemini" ? "var(--accent-green)" : "#f59e0b" }}>
-              {currentImageRouting === "openai" ? "~$0.40" : "~$0.00"}
+            <div style={{ fontWeight: 600, color: ["auto-best", "auto-free", "gemini", "google-search"].includes(currentImageRouting) ? "var(--accent-green)" : "#f59e0b" }}>
+              {currentImageRouting === "openai"
+                ? `~$${((1 + currentSectionImageCount) * 0.04 * 10).toFixed(2)}`
+                : currentImageRouting === "muse" || currentImageRouting === "openrouter"
+                  ? `~$${((1 + currentSectionImageCount) * 0.01 * 10).toFixed(2)}`
+                  : "~$0.00"}
             </div>
           </div>
         </div>
@@ -789,11 +822,12 @@ function AiProviderSection() {
             { id: "dall-e-3", label: "DALL-E 3 (Legacy)", group: "Legacy (Deprecated)" },
           ],
           openrouter: [
-            { id: "google/gemini-2.5-flash-preview", label: "Gemini 2.5 Flash" },
-            { id: "google/gemini-3-flash-preview", label: "Gemini 3.0 Flash" },
-            { id: "openai/gpt-image-1", label: "GPT Image 1 via OR" },
-            { id: "google/gemini-2.0-flash-exp:free", label: "Gemini 2.0 Flash (free)" },
-            { id: "openai/dall-e-3", label: "DALL-E 3 via OR" },
+            { id: "meta/muse-image", label: "Meta Muse Image 1.0 (Siêu nét, chuẩn bố cục — $0.01/ảnh)", group: "Meta Superintelligence (Đề xuất)" },
+            { id: "google/gemini-2.5-flash-image", label: "Gemini 2.5 Flash Image (Nano Banana)", group: "Google Gemini Image" },
+            { id: "google/gemini-3.1-flash-image-preview", label: "Gemini 3.1 Flash Image (Nano Banana 2)", group: "Google Gemini Image" },
+            { id: "black-forest-labs/flux.2-flex", label: "FLUX.2 Flex (Sắc nét)", group: "Black Forest Labs (FLUX)" },
+            { id: "black-forest-labs/flux.2-pro", label: "FLUX.2 Pro (Studio)", group: "Black Forest Labs (FLUX)" },
+            { id: "openai/gpt-image-1", label: "GPT Image 1 via OR", group: "OpenAI via OpenRouter" },
           ],
         };
         const sectionModelSuggestions = {
@@ -804,12 +838,12 @@ function AiProviderSection() {
         const defaultThumb = {
           gemini: "gemini-2.5-flash-image",
           openai: "gpt-image-1",
-          openrouter: "google/gemini-2.0-flash-exp:free",
+          openrouter: "meta/muse-image",
         };
         const defaultSection = {
           gemini: "gemini-2.5-flash-image",
           openai: "gpt-image-1",
-          openrouter: "google/gemini-2.5-flash-preview",
+          openrouter: "meta/muse-image",
         };
         const thumbSuggestions = thumbnailModelSuggestions[provider] || [];
         const secSuggestions = sectionModelSuggestions[provider] || [];

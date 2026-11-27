@@ -1200,7 +1200,7 @@ function DraftViewer({ draft, onBack }) {
           <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
             <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>{"🖼️"}</div>
             <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có thumbnail</h3>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Hệ thống tự động tìm ảnh chuẩn chủ đề không bản quyền (Openverse CC0, Wikimedia, Google/Bing CC) và gắn trực tiếp vào bài viết.</p>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI tự động tạo 1 ảnh Thumbnail sắc nét (1200×630) theo cấu hình AI Provider (Gemini Image Free / Meta Muse Image / Ảnh thực tế CC0).</p>
             <ErrorAlert stepKey="thumbnail" />
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
               <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("thumbnail", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
@@ -1300,7 +1300,7 @@ function DraftViewer({ draft, onBack }) {
           <div className="card" style={{ textAlign: "center", padding: "60px 40px" }}>
             <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.5 }}>{"🎨"}</div>
             <h3 style={{ margin: "0 0 8px", fontWeight: 600 }}>Chưa có ảnh sections</h3>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI sẽ chọn 3-4 sections quan trọng nhất và tạo ảnh.</p>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>AI tự động chọn H2 trọng tâm và tạo ảnh minh họa sắc nét (mặc định 1 ảnh Section/bài, tùy chỉnh 1–3 ảnh tại Cài đặt).</p>
             <ErrorAlert stepKey="sections" />
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
               <button className="btn btn-primary btn-sm" style={{ background: "linear-gradient(135deg, #059669, #10b981)" }} disabled={processingStep} onClick={() => runStep("sections", () => api.autoAttachDraftImages(d.id))}>{"⚡"} Tự động tìm & gắn đủ ảnh (Không bản quyền)</button>
