@@ -3,6 +3,8 @@ const router = express.Router();
 const axios = require("axios");
 const crypto = require("crypto");
 const storage = require("../services/storage");
+const gscOptimizer = require("../services/gsc-optimizer-service");
+const { checkAiCredits, consumeCredits } = require("../middleware/ai-credit-tracker");
 
 /**
  * Google Search Console Integration Routes
@@ -789,13 +791,237 @@ router.get("/trend", async (req, res) => {
  */
 router.post("/clear-cache", async (req, res) => {
   try {
+    const userId = req.user?.id || req.userId;
     const caches = await storage.getAll(CACHE_COLLECTION);
-    const userPrefix = `${req.user.id}:`;
+    const userPrefix = `${userId}:`;
     const userCaches = caches.filter((c) => c.cacheKey?.startsWith(userPrefix));
     for (const c of userCaches) await storage.delete(CACHE_COLLECTION, c.id);
     res.json({ success: true, cleared: userCaches.length });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================================
+// GSC Action Radar & 1-Click Post Optimizer (with Undo)
+// ============================================================
+
+/**
+ * GET /api/gsc/action-radar?siteUrl=...&days=28&refresh=0
+ * Quét 4 nhóm cơ hội tăng hạng thực tế:
+ *  1. Striking Distance (Position 3.5–20.5)
+ *  2. Content Decay (Tụt hạng / giảm Clicks so với chu kỳ trước)
+ *  3. Keyword Cannibalization (Ăn thịt từ khóa — >= 2 URL tranh 1 query)
+ *  4. High Impressions – Low CTR
+ */
+router.get("/action-radar", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const { siteUrl, days = 28 } = req.query;
+    const force = req.query.refresh === "1" || req.query.refresh === "true";
+    if (!siteUrl) return res.status(400).json({ error: "siteUrl là bắt buộc" });
+
+    const safeDays = clampInt(days, 28, 7, 90);
+    const wpMatch = await gscOptimizer.resolveWpConfigForSite(userId, siteUrl);
+    const wpConnection = {
+      matched: wpMatch.matched,
+      name: wpMatch.name || null,
+      source: wpMatch.source || null,
+    };
+
+    const cacheKey = `${userId}:gsc:action-radar:${siteUrl}:${safeDays}`;
+    if (!force) {
+      const cached = await getCache(cacheKey);
+      if (cached) {
+        return res.json({ ...cached, wpConnection, fromCache: true });
+      }
+    }
+
+    const nowMs = Date.now();
+    const currEnd = new Date(nowMs).toISOString().split("T")[0];
+    const currStart = new Date(nowMs - safeDays * 86400000).toISOString().split("T")[0];
+    const prevEnd = new Date(nowMs - (safeDays + 1) * 86400000).toISOString().split("T")[0];
+    const prevStart = new Date(nowMs - safeDays * 2 * 86400000).toISOString().split("T")[0];
+
+    const encodedSite = encodeURIComponent(siteUrl);
+    const [qpResp, currPageResp, prevPageResp] = await Promise.all([
+      callGscApi(userId, {
+        method: "POST",
+        path: `/webmasters/v3/sites/${encodedSite}/searchAnalytics/query`,
+        data: {
+          startDate: currStart,
+          endDate: currEnd,
+          dimensions: ["query", "page"],
+          rowLimit: 1000,
+          dataState: "all",
+        },
+      }),
+      callGscApi(userId, {
+        method: "POST",
+        path: `/webmasters/v3/sites/${encodedSite}/searchAnalytics/query`,
+        data: {
+          startDate: currStart,
+          endDate: currEnd,
+          dimensions: ["page"],
+          rowLimit: 500,
+          dataState: "all",
+        },
+      }),
+      callGscApi(userId, {
+        method: "POST",
+        path: `/webmasters/v3/sites/${encodedSite}/searchAnalytics/query`,
+        data: {
+          startDate: prevStart,
+          endDate: prevEnd,
+          dimensions: ["page"],
+          rowLimit: 500,
+          dataState: "all",
+        },
+      }),
+    ]);
+
+    const rowsQueryPage = (qpResp.data?.rows || []).map((r) => ({
+      query: r.keys?.[0] || "",
+      page: r.keys?.[1] || "",
+      clicks: r.clicks || 0,
+      impressions: r.impressions || 0,
+      ctr: parseFloat(((r.ctr || 0) * 100).toFixed(2)),
+      position: parseFloat((r.position || 0).toFixed(1)),
+    }));
+
+    const mapPageRows = (raw) =>
+      (raw || []).map((r) => ({
+        page: r.keys?.[0] || "",
+        clicks: r.clicks || 0,
+        impressions: r.impressions || 0,
+        ctr: parseFloat(((r.ctr || 0) * 100).toFixed(2)),
+        position: parseFloat((r.position || 0).toFixed(1)),
+      }));
+
+    const radar = gscOptimizer.buildActionRadar({
+      rowsQueryPage,
+      currPageRows: mapPageRows(currPageResp.data?.rows),
+      prevPageRows: mapPageRows(prevPageResp.data?.rows),
+      days: safeDays,
+    });
+
+    await setCache(cacheKey, radar);
+    res.json({ ...radar, wpConnection });
+  } catch (error) {
+    return sendGoogleError(res, error, "GSC/ActionRadar");
+  }
+});
+
+/**
+ * POST /api/gsc/inspect-page
+ * Lấy cấu trúc bài viết hiện tại (qua WP API hoặc cào HTML an toàn) + điểm GEO/Anti-AI + lịch sử Undo
+ */
+router.post("/inspect-page", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const { siteUrl, pageUrl } = req.body || {};
+    if (!pageUrl) return res.status(400).json({ error: "pageUrl là bắt buộc" });
+
+    const info = await gscOptimizer.inspectPageForOptimizer({
+      userId,
+      siteUrl,
+      pageUrl,
+    });
+    res.json(info);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/gsc/optimize-post
+ * Dùng AI tạo mục H2 mới chuẩn GEO (40–60 từ Direct Answer) hoặc 3 phương án Meta kéo CTR / làm mới bài tụt hạng
+ */
+router.post("/optimize-post", checkAiCredits("text"), async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const { pageUrl, mode = "striking_h2", targetQueries = [], pageContext = {} } = req.body || {};
+    if (!pageUrl) return res.status(400).json({ error: "pageUrl là bắt buộc" });
+
+    const result = await gscOptimizer.generatePostOptimization({
+      userId,
+      license: req.license,
+      pageUrl,
+      mode,
+      targetQueries,
+      pageContext,
+    });
+
+    await consumeCredits(userId, "text", 1);
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/gsc/apply-optimization
+ * Ghi cập nhật lên WordPress & lưu bản gốc vào post-revisions để hỗ trợ Undo 1-Click
+ */
+router.post("/apply-optimization", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const {
+      siteUrl,
+      pageUrl,
+      actionType,
+      newSectionHtml,
+      metaTitle,
+      metaDescription,
+      focusKeyword,
+    } = req.body || {};
+
+    if (!pageUrl) return res.status(400).json({ error: "pageUrl là bắt buộc" });
+
+    const result = await gscOptimizer.applyOptimizationToWp({
+      userId,
+      siteUrl,
+      pageUrl,
+      actionType,
+      newSectionHtml,
+      metaTitle,
+      metaDescription,
+      focusKeyword,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/gsc/revisions?pageUrl=...
+ * Lịch sử các bản lưu Snapshot (Undo) của người dùng
+ */
+router.get("/revisions", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const revisions = await gscOptimizer.getPageRevisions(userId, req.query.pageUrl || "");
+    res.json({ revisions });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/gsc/undo-revision
+ * Khôi phục bài viết trên WordPress về nguyên trạng trước khi sửa
+ */
+router.post("/undo-revision", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const { revisionId } = req.body || {};
+    if (!revisionId) return res.status(400).json({ error: "revisionId là bắt buộc" });
+
+    const result = await gscOptimizer.undoOptimizationRevision({ userId, revisionId });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
   }
 });
 

@@ -420,6 +420,172 @@ class WpService {
   }
 
   /**
+   * Find a WordPress post or page by public URL / permalink
+   * Supports SPLSEO Connector Plugin API first, then falls back to /wp/v2/posts & /wp/v2/pages
+   */
+  async findPostByUrl(config, targetUrl) {
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch {
+      return null;
+    }
+    const cleanTarget = targetUrl.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const rawSlug = segments.length > 0 ? decodeURIComponent(segments[segments.length - 1]) : "";
+    const slug = rawSlug.replace(/\.(html|php|htm)$/i, "");
+
+    const cleanPass = (config.appPassword || "").replace(/\s+/g, "");
+    const hasBasicAuth = Boolean(config.username && cleanPass && cleanPass !== "••••••••");
+    const hasPluginKey = Boolean(config.pluginApiKey && config.pluginApiKey !== "••••••••");
+
+    // 1. Try SPLSEO Connector Plugin API (works even when FastPanel/Nginx strips Basic Auth)
+    if (hasPluginKey && slug) {
+      for (const searchTerm of [slug.replace(/-/g, " "), slug]) {
+        try {
+          const listResp = await this.getPluginPosts(config, {
+            search: searchTerm,
+            perPage: 25,
+            status: "any",
+          });
+          const candidates = listResp?.posts || [];
+          const matched = candidates.find((p) => {
+            const pUrl = String(p.url || "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+            return p.slug === slug || pUrl === cleanTarget;
+          });
+          if (matched?.id) {
+            const full = await this.getPluginPost(config, matched.id);
+            return {
+              id: full.id,
+              postType: "post",
+              via: "plugin",
+              title: full.title || "",
+              slug: full.slug || slug,
+              url: full.url || targetUrl,
+              content: full.content || "",
+              excerpt: full.excerpt || "",
+              seo: {
+                title: full.seo?.title || "",
+                description: full.seo?.description || "",
+                focus_keyword: full.seo?.focus_keyword || "",
+              },
+            };
+          }
+        } catch {}
+      }
+    }
+
+    // 2. Fallback to standard WP REST API (/wp/v2/posts and /wp/v2/pages)
+    if (slug && (hasBasicAuth || hasPluginKey)) {
+      for (const postType of ["posts", "pages"]) {
+        for (const ctx of ["edit", "view"]) {
+          try {
+            const wpUrl = await this._resolveWpUrl(
+              config.siteUrl,
+              `/wp/v2/${postType}?slug=${encodeURIComponent(slug)}${ctx === "edit" ? "&context=edit" : ""}`
+            );
+            const resp = await axios.get(wpUrl, {
+              ...this._authConfig(config),
+              timeout: 12000,
+            });
+            const item = Array.isArray(resp.data) ? resp.data[0] : null;
+            if (item?.id) {
+              const meta = item.meta || {};
+              return {
+                id: item.id,
+                postType: postType === "pages" ? "page" : "post",
+                via: "wp-rest",
+                title: item.title?.raw || item.title?.rendered || "",
+                slug: item.slug || slug,
+                url: item.link || targetUrl,
+                content: item.content?.raw ?? item.content?.rendered ?? "",
+                excerpt: item.excerpt?.raw ?? item.excerpt?.rendered ?? "",
+                seo: {
+                  title: meta.rank_math_title || meta.yoast_wpseo_title || "",
+                  description: meta.rank_math_description || meta.yoast_wpseo_metadesc || "",
+                  focus_keyword: meta.rank_math_focus_keyword || meta.yoast_wpseo_focuskw || "",
+                },
+              };
+            }
+          } catch {}
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Update an existing post/page universally (Plugin API preferred for posts, WP REST fallback)
+   */
+  async updatePostUniversal(config, postId, payload = {}, postType = "post") {
+    const cleanPass = (config.appPassword || "").replace(/\s+/g, "");
+    const hasBasicAuth = Boolean(config.username && cleanPass && cleanPass !== "••••••••");
+    const hasPluginKey = Boolean(config.pluginApiKey && config.pluginApiKey !== "••••••••");
+
+    if (hasPluginKey && postType === "post") {
+      try {
+        const pluginBody = {
+          ...(payload.title !== undefined ? { title: payload.title } : {}),
+          ...(payload.content !== undefined ? { content: payload.content } : {}),
+          ...(payload.excerpt !== undefined ? { excerpt: payload.excerpt } : {}),
+          ...(payload.seo ? { seo: payload.seo } : {}),
+          splseo_status: "optimized",
+          optimized_by: payload.optimizedBy || "gsc_optimizer",
+        };
+        const updated = await this.updatePluginPost(config, postId, pluginBody);
+        if (updated?.success || updated?.post) {
+          return {
+            success: true,
+            via: "plugin",
+            id: postId,
+            url: updated.post?.url || null,
+            post: updated.post || null,
+          };
+        }
+      } catch (err) {
+        if (!hasBasicAuth) throw err;
+      }
+    }
+
+    const endpoint = postType === "page" ? `/wp/v2/pages/${postId}` : `/wp/v2/posts/${postId}`;
+    const wpUrl = await this._resolveWpUrl(config.siteUrl, endpoint);
+    const wpBody = {
+      ...(payload.title !== undefined ? { title: payload.title } : {}),
+      ...(payload.content !== undefined ? { content: payload.content } : {}),
+      ...(payload.excerpt !== undefined ? { excerpt: payload.excerpt } : {}),
+    };
+    if (payload.seo) {
+      wpBody.meta = {};
+      if (payload.seo.title !== undefined) {
+        wpBody.meta.rank_math_title = payload.seo.title;
+        wpBody.meta.rank_math_og_title = payload.seo.title;
+        wpBody.meta.yoast_wpseo_title = payload.seo.title;
+      }
+      if (payload.seo.description !== undefined) {
+        wpBody.meta.rank_math_description = payload.seo.description;
+        wpBody.meta.rank_math_og_description = payload.seo.description;
+        wpBody.meta.yoast_wpseo_metadesc = payload.seo.description;
+      }
+      if (payload.seo.focus_keyword !== undefined) {
+        wpBody.meta.rank_math_focus_keyword = payload.seo.focus_keyword;
+        wpBody.meta.yoast_wpseo_focuskw = payload.seo.focus_keyword;
+      }
+    }
+
+    const resp = await axios.post(wpUrl, wpBody, {
+      ...this._authConfig(config, { "Content-Type": "application/json" }),
+      timeout: 30000,
+    });
+    return {
+      success: true,
+      via: "wp-rest",
+      id: resp.data?.id || postId,
+      url: resp.data?.link || null,
+    };
+  }
+
+  /**
    * Update SPLSEO status via plugin
    */
   async updatePluginStatus(config, postId, status) {

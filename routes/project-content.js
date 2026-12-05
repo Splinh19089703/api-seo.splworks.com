@@ -2328,7 +2328,6 @@ router.post("/:projectId/articles/:articleId/research", async (req, res) => {
     const keyword = article.keyword || article.title;
 
     // Get project niche for context
-
     const project = await storage.getByIdForUser("projects", req.params.projectId, req.userId);
     const niche = project?.niche || project?.name || "";
     const suggestedTitle = article.suggestedTitle || article.title || keyword;
@@ -2471,6 +2470,7 @@ router.post("/:projectId/articles/:articleId/outline", async (req, res) => {
     const settings = await storage.getSettings();
     const apiKeys = await resolveApiKeys(req.userId, req.license);
     const aiService = require("../services/ai-service");
+    const project = await storage.getByIdForUser("projects", req.params.projectId, req.userId);
     const keyword = article.keyword || article.title;
     const research = article.pipeline?.research?.data || {};
 
@@ -2616,6 +2616,7 @@ router.post("/:projectId/articles/:articleId/content", async (req, res) => {
     const settings = await storage.getSettings();
     const apiKeys = await resolveApiKeys(req.userId, req.license);
     const aiService = require("../services/ai-service");
+    const project = await storage.getByIdForUser("projects", req.params.projectId, req.userId);
     const keyword = article.keyword || article.title;
     const research = article.pipeline?.research?.data || {};
     const outline = article.pipeline?.outline?.data || {};
@@ -2820,7 +2821,8 @@ ${(outline.faq || []).map(f => `Q: ${f.question}\nA hint: ${f.answerHint}`).join
 - Keyword chính xuất hiện trong 50-100 từ đầu tiên.
 - Phân tích chi tiết từng heading, giải thích rõ nguyên lý thực tiễn, chia sẻ kinh nghiệm thực tế.
 - BẮT BUỘC có ít nhất 1-2 Bảng so sánh (HTML <table>), các danh sách <ul>/<ol>, và các khối trích dẫn lưu ý (> <blockquote>).
-- Kết thúc bằng FAQ Schema và Kết luận kêu gọi hành động (CTA).
+- Ngay dưới mỗi thẻ <h2> (trừ mục FAQ), đoạn <p> đầu tiên dài 40–60 từ trả lời trực tiếp câu hỏi/trọng tâm của mục đó để tối ưu trích dẫn AI Overviews / ChatGPT / Perplexity (GEO).
+- Kết thúc bằng FAQ và một mục <h2> hướng dẫn bước hành động cụ thể gắn với chủ đề (TUYỆT ĐỐI KHÔNG đặt tiêu đề rập khuôn là "Kết luận" hay "Tóm lại").
 
 ${CREATIVE_RULES}`;
 

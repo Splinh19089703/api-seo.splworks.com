@@ -122,10 +122,12 @@ class AiService {
     return crypto.createHash("sha256").update(data).digest("hex");
   }
 
-  _isCooldown(key) {
-    const cooldownUntil = this.cooldowns[key.id];
+  _isCooldown(key, type = "text") {
+    const scopedId = `${key.id}_${type}`;
+    const cooldownUntil = this.cooldowns[scopedId] || this.cooldowns[key.id];
     if (!cooldownUntil) return false;
     if (Date.now() > cooldownUntil) {
+      delete this.cooldowns[scopedId];
       delete this.cooldowns[key.id];
       return false;
     }
@@ -136,7 +138,7 @@ class AiService {
     const activeKeys = keys.filter(k => k.active !== false);
     if (activeKeys.length === 0) return null;
 
-    let availableKeys = activeKeys.filter(k => !this._isCooldown(k));
+    let availableKeys = activeKeys.filter(k => !this._isCooldown(k, type));
     if (availableKeys.length === 0) {
       console.warn(`[AI] Tất cả API keys cho ${provider} (${type}) đều bị cooldown. Tạm thời dùng lại tất cả.`);
       availableKeys = activeKeys;
@@ -161,27 +163,23 @@ class AiService {
     return selectedKey;
   }
 
-  async _handleKeyError(key, error, provider) {
+  async _handleKeyError(key, error, provider, type = "text") {
     if (!key) return;
     const status = error.response?.status;
     const isRateLimit = status === 429 || status === 503;
-    const isAuthError = status === 401 || status === 403;
+    const isAuthOrQuotaError = status === 401 || status === 402 || status === 403;
+    const scopedId = `${key.id}_${type}`;
 
     if (isRateLimit) {
-      console.warn(`[AI] ⚠️ Key ID=${key.id} gặp lỗi Rate Limit (${status}) từ ${provider}. Cooldown 1 phút.`);
-      this.cooldowns[key.id] = Date.now() + 60 * 1000;
-    } else if (isAuthError) {
-      console.warn(`[AI] ❌ Key ID=${key.id} gặp lỗi Auth/Quota (${status}) từ ${provider}. Cooldown 30 phút và tạm tắt.`);
-      this.cooldowns[key.id] = Date.now() + 30 * 60 * 1000;
-      try {
-        await storage.update("api-keys", key.id, { active: false });
-        console.log(`[AI] Đã cập nhật key ID=${key.id} thành active: false trong DB.`);
-      } catch (dbErr) {
-        console.error(`[AI] Lỗi cập nhật key trong DB:`, dbErr.message);
-      }
+      console.warn(`[AI] ⚠️ Key ID=${key.id} gặp lỗi Rate Limit (${status}) từ ${provider} (${type}). Cooldown 45 giây.`);
+      this.cooldowns[scopedId] = Date.now() + 45 * 1000;
+    } else if (isAuthOrQuotaError) {
+      // NEVER write active: false to DB automatically — free keys often return 403/402 on paid image endpoints while working fine for text!
+      console.warn(`[AI] ⚠️ Key ID=${key.id} gặp lỗi Auth/Billing (${status}) từ ${provider} (${type}). Cooldown 5 phút cho luồng ${type}.`);
+      this.cooldowns[scopedId] = Date.now() + 5 * 60 * 1000;
     } else {
-      console.warn(`[AI] ⚠️ Key ID=${key.id} gặp lỗi khác (${status || error.message}) từ ${provider}. Cooldown 10 giây.`);
-      this.cooldowns[key.id] = Date.now() + 10 * 1000;
+      console.warn(`[AI] ⚠️ Key ID=${key.id} gặp lỗi (${status || error.message}) từ ${provider} (${type}). Cooldown 10 giây.`);
+      this.cooldowns[scopedId] = Date.now() + 10 * 1000;
     }
   }
 
@@ -388,16 +386,13 @@ class AiService {
       return chain.length > 0 ? chain : ["openrouter", "gemini"];
     }
 
-    // "auto-free": Prioritize 100% Free AI tiers (Gemini Native/Imagen -> 9Router/OmniRouter -> CC0/Pollinations)
+    // "auto-free": Prioritize 100% Free AI tiers (Gemini Native/Imagen -> OpenRouter Free Recraft -> 9Router/OmniRouter -> Pollinations FLUX)
     if (routing === "auto-free") {
       const chain = [];
       if (hasKey("gemini")) chain.push("gemini");
+      if (hasKey("openrouter")) chain.push("openrouter");
       if (hasKey("omnirouter")) chain.push("omnirouter");
-      if (hasKey("openrouter")) {
-        const orModel = settings?.aiProvider?.openrouter?.thumbnailImageModel || settings?.aiProvider?.openrouter?.imageModel || "";
-        if (orModel.includes(":free")) chain.push("openrouter");
-      }
-      return chain.length > 0 ? chain : ["gemini", "omnirouter"];
+      return chain.length > 0 ? chain : ["gemini", "openrouter", "omnirouter"];
     }
 
     // "auto-best": Gemini Image (Free & Fast) -> OpenRouter (Meta Muse $0.01) -> OpenAI -> OmniRouter
@@ -557,16 +552,16 @@ ${isSection && sectionExcerpt ? `- ACTUAL WRITTEN CONTENT OF THIS SECTION: "${se
 ${isSection && thumbnailPrompt ? `- ALREADY USED THUMBNAIL SCENE (DO NOT REPEAT THIS ANGLE/COMPOSITION): "${thumbnailPrompt.substring(0, 220)}"` : ""}
 
 === STRICT ART DIRECTION RULES ===
-1. SEMANTIC ACCURACY (ĐÚNG NGỮ NGHĨA BÀI VIẾT):
-   - Read the Vietnamese title, section heading, and actual written excerpt carefully to understand the TRUE real-world subject, industry workflow, product, or technical concept.
-   - NEVER translate Vietnamese idioms or abstract business words literally (e.g., for "chi phí ẩn" or "bảng giá thiết kế web", DO NOT draw magnifying glasses on coins or paper clipboards; instead depict a modern web engineering studio monitor showing clean website UI wireframes, Core Web Vitals speed gauges, and server architecture).
-2. CONTEXTUAL & CULTURAL FIT (ĐÚNG NGỮ CẢNH THỰC TẾ):
-   - Unless the article explicitly discusses a foreign country, ground the environment, architecture, streetscape, interior, props, and any people naturally in a contemporary Vietnamese / modern Southeast Asian real-world setting (avoid snowy European streets, American suburban houses, or generic Western stock clichés).
-   - If human presence fits the topic (e.g., technician, doctor, consultant, artisan, customer), show natural candid action (over-the-shoulder, hands operating real tools/devices, or authentic environmental medium shot) rather than stiff posed stock portraits.
+1. HERO SUBJECT MUST BE THE TOPIC OBJECT/PRODUCT/SYSTEM (65-75% OF FRAME):
+   - Read the Vietnamese title, section heading, and actual written excerpt carefully.
+   - The CENTRAL HERO SUBJECT occupying 65-75% of the frame MUST be the concrete product, vehicle, machine, interface, architectural space, or physical object of the topic (e.g., for "xe điện" -> sleek modern electric scooter/EV and charging station on a contemporary Vietnamese street/showroom; for "thiết kế website / báo giá web / SEO" -> crisp three-quarter close-up of a calibrated 32-inch ultrawide monitor and laptop displaying modern website UI wireframes, responsive mobile mockup, and green performance analytics charts on a studio desk).
+   - DO NOT make people talking, standing in crowds, or portrait faces the main subject! Humans, if needed at all, should only appear as subtle secondary context (e.g., hands operating a keyboard, multimeter, or tool).
+   - NEVER translate Vietnamese idioms literally (no scissors on money, no wooden clipboards, no magnifying glasses on coins).
+2. CONTEXTUAL & CULTURAL FIT (ĐÚNG NGỮ CẢNH THỰC TẾ VIỆT NAM):
+   - Ground the environment, streetscape, interior architecture, lighting, and props naturally in a contemporary Vietnamese / modern Southeast Asian setting (never snowy European streets, Western museum galleries, or stock clichés).
 3. VISUAL CLARITY & OPTICAL SHARPNESS (SIÊU NÉT):
-   - Specify concrete foreground subject, mid-ground action/interface, background environment, color palette, and lighting mood.
-   - Specify crisp 16:9 widescreen framing, shot on full-frame mirrorless camera, 35mm f/2.8 prime lens, tack-sharp focus on main subject, crisp micro-contrast, realistic material textures, natural editorial lighting.
-   - NO watermarks, NO brand logos, NO big poster title text overlays, NO gibberish/garbled letters on screens (any screen UI must use clean visual charts, wireframes, or photography without messy text).
+   - Specify crisp 16:9 widescreen framing, shot on full-frame mirrorless camera, 35mm f/2.8 prime lens, tack-sharp focus across the hero subject, crisp micro-contrast, realistic material textures, balanced editorial lighting, clean uncluttered background.
+   - NO watermarks, NO brand logos, NO big poster title text overlays, NO gibberish/garbled letters on screens.
 
 Return ONLY the final English image prompt (1 single paragraph, 70-110 words), no quotes, no labels, no explanation.`;
 

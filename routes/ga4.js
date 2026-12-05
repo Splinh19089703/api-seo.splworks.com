@@ -299,8 +299,51 @@ async function setCache(cacheKey, data) {
   await storage.create(CACHE_COLLECTION, { cacheKey, data });
 }
 
+const AI_SOURCE_REGEX =
+  "(chatgpt|openai|perplexity|gemini\\.google|bard\\.google|copilot\\.microsoft|claude\\.ai|grok\\.com|deepseek|poe\\.com|you\\.com|phind\\.com|meta\\.ai)";
+
+function buildAiSourceFilter() {
+  return {
+    filter: {
+      fieldName: "sessionSource",
+      stringFilter: {
+        matchType: "PARTIAL_REGEXP",
+        value: AI_SOURCE_REGEX,
+        caseSensitive: false,
+      },
+    },
+  };
+}
+
+function classifyAiEngine(rawSource = "") {
+  const s = String(rawSource || "").toLowerCase();
+  if (s.includes("chatgpt") || s.includes("openai")) return { engine: "ChatGPT", icon: "🟢" };
+  if (s.includes("perplexity")) return { engine: "Perplexity", icon: "🧭" };
+  if (s.includes("gemini") || s.includes("bard")) return { engine: "Google Gemini", icon: "✨" };
+  if (s.includes("copilot")) return { engine: "Microsoft Copilot", icon: "🟦" };
+  if (s.includes("claude")) return { engine: "Claude AI", icon: "🟠" };
+  if (s.includes("deepseek")) return { engine: "DeepSeek", icon: "🐋" };
+  if (s.includes("grok")) return { engine: "Grok (xAI)", icon: "⚡" };
+  return { engine: rawSource || "AI Assistant khác", icon: "🤖" };
+}
+
 function buildChannelFilter(channel) {
   if (!channel || channel === "all") return undefined;
+  if (channel === "AI Assistants") {
+    return {
+      orGroup: {
+        expressions: [
+          {
+            filter: {
+              fieldName: "sessionDefaultChannelGroup",
+              stringFilter: { matchType: "EXACT", value: "AI Assistants" },
+            },
+          },
+          buildAiSourceFilter(),
+        ],
+      },
+    };
+  }
   return {
     filter: {
       fieldName: "sessionDefaultChannelGroup",
@@ -1011,6 +1054,170 @@ router.get("/streams", async (req, res) => {
   } catch {
     // Nếu chưa bật Admin API thì trả rỗng nhẹ nhàng, không làm gián đoạn giao diện
     res.json({ propertyId: req.query.propertyId, measurementId: "", streams: [] });
+  }
+});
+
+/**
+ * GET /api/ga4/ai-traffic?propertyId=...&days=28
+ * Đo lường lưu lượng truy cập đến từ các công cụ AI Search / Answer Engines (Checklist AI-010):
+ * ChatGPT (chatgpt.com), Perplexity, Gemini, Copilot, Claude, DeepSeek, Grok...
+ */
+router.get("/ai-traffic", async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+    const propertyId = normalizePropertyId(req.query.propertyId);
+    if (!propertyId) return res.status(400).json({ error: "propertyId là bắt buộc" });
+
+    const safeDays = clampInt(req.query.days, 28, 1, 365);
+    const cacheKey = `${userId}:ga4:ai-traffic:${propertyId}:${safeDays}`;
+    const cached = await getCache(cacheKey);
+    if (cached) return res.json({ ...cached, fromCache: true });
+
+    const dateRanges = [{ startDate: `${safeDays}daysAgo`, endDate: "today" }];
+    const aiFilter = buildAiSourceFilter();
+
+    const batchResp = await callGa4Api(userId, {
+      method: "POST",
+      url: `${GA4_DATA_HOST}/properties/${propertyId}:batchRunReports`,
+      data: {
+        requests: [
+          // 0: Breakdown by AI sessionSource
+          {
+            dateRanges,
+            dimensions: [{ name: "sessionSource" }],
+            metrics: [
+              { name: "sessions" },
+              { name: "totalUsers" },
+              { name: "engagementRate" },
+              { name: "eventCount" },
+              { name: "keyEvents" },
+            ],
+            dimensionFilter: aiFilter,
+            orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
+            limit: 30,
+          },
+          // 1: Top Landing Pages / Articles visited from AI Search
+          {
+            dateRanges,
+            dimensions: [
+              { name: "pagePath" },
+              { name: "pageTitle" },
+              { name: "sessionSource" },
+            ],
+            metrics: [
+              { name: "sessions" },
+              { name: "totalUsers" },
+              { name: "engagementRate" },
+              { name: "keyEvents" },
+            ],
+            dimensionFilter: aiFilter,
+            orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
+            limit: 40,
+          },
+          // 2: Total Site Sessions (for AI traffic share %)
+          {
+            dateRanges,
+            metrics: [{ name: "sessions" }, { name: "totalUsers" }],
+          },
+        ],
+      },
+    });
+
+    const reports = batchResp.data?.reports || [];
+
+    // Aggregate AI Engines cleanly
+    const engineMap = new Map();
+    for (const r of reports[0]?.rows || []) {
+      const rawSource = r.dimensionValues?.[0]?.value || "(unknown)";
+      const { engine, icon } = classifyAiEngine(rawSource);
+      const sessions = parseInt(r.metricValues?.[0]?.value || "0", 10);
+      const users = parseInt(r.metricValues?.[1]?.value || "0", 10);
+      const engRate = parseFloat(r.metricValues?.[2]?.value || "0") * 100;
+      const events = parseInt(r.metricValues?.[3]?.value || "0", 10);
+      const keyEvents = Math.round(parseFloat(r.metricValues?.[4]?.value || "0"));
+
+      if (!engineMap.has(engine)) {
+        engineMap.set(engine, {
+          engine,
+          icon,
+          rawSources: [rawSource],
+          sessions,
+          users,
+          weightedEngSum: engRate * sessions,
+          events,
+          keyEvents,
+        });
+      } else {
+        const cur = engineMap.get(engine);
+        if (!cur.rawSources.includes(rawSource)) cur.rawSources.push(rawSource);
+        cur.sessions += sessions;
+        cur.users += users;
+        cur.weightedEngSum += engRate * sessions;
+        cur.events += events;
+        cur.keyEvents += keyEvents;
+      }
+    }
+
+    const aiSessions = [...engineMap.values()].reduce((s, x) => s + x.sessions, 0);
+    const aiUsers = [...engineMap.values()].reduce((s, x) => s + x.users, 0);
+    const aiKeyEvents = [...engineMap.values()].reduce((s, x) => s + x.keyEvents, 0);
+
+    const engines = [...engineMap.values()]
+      .sort((a, b) => b.sessions - a.sessions)
+      .map((e) => ({
+        engine: e.engine,
+        icon: e.icon,
+        rawSources: e.rawSources,
+        sessions: e.sessions,
+        sharePct: aiSessions > 0 ? parseFloat(((e.sessions / aiSessions) * 100).toFixed(1)) : 0,
+        users: e.users,
+        engagementRate: e.sessions > 0 ? parseFloat((e.weightedEngSum / e.sessions).toFixed(1)) : 0,
+        events: e.events,
+        keyEvents: e.keyEvents,
+      }));
+
+    const aiPages = (reports[1]?.rows || []).map((r) => {
+      const rawSource = r.dimensionValues?.[2]?.value || "";
+      const { engine, icon } = classifyAiEngine(rawSource);
+      return {
+        pagePath: r.dimensionValues?.[0]?.value || "/",
+        pageTitle: r.dimensionValues?.[1]?.value || "",
+        rawSource,
+        engine,
+        icon,
+        sessions: parseInt(r.metricValues?.[0]?.value || "0", 10),
+        users: parseInt(r.metricValues?.[1]?.value || "0", 10),
+        engagementRate: parseFloat((parseFloat(r.metricValues?.[2]?.value || "0") * 100).toFixed(1)),
+        keyEvents: Math.round(parseFloat(r.metricValues?.[3]?.value || "0")),
+      };
+    });
+
+    const siteTotalRow = reports[2]?.rows?.[0]?.metricValues || [];
+    const siteTotalSessions = parseInt(siteTotalRow[0]?.value || "0", 10);
+    const aiShareOfSitePct =
+      siteTotalSessions > 0
+        ? parseFloat(((aiSessions / siteTotalSessions) * 100).toFixed(2))
+        : 0;
+
+    const payload = {
+      propertyId,
+      days: safeDays,
+      summary: {
+        aiSessions,
+        aiUsers,
+        aiKeyEvents,
+        siteTotalSessions,
+        aiShareOfSitePct,
+        enginesCount: engines.length,
+      },
+      engines,
+      pages: aiPages,
+    };
+
+    await setCache(cacheKey, payload);
+    res.json(payload);
+  } catch (error) {
+    return sendGa4Error(res, error, "GA4/AiTraffic");
   }
 });
 

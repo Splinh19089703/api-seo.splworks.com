@@ -357,12 +357,12 @@ router.post("/drafts/:id/auto-pipeline", async (req, res) => {
 - Gợi ý chủ đề: ${sec.hint || ""}
 - YÊU CẦU ĐỘ DÀI PHÂN BỔ: Khoảng ${perSectionWords} từ (tối thiểu ${minSecWords} từ, tối đa ${maxSecWords} từ).
 - ⚠️ QUAN TRỌNG: Viết sâu sắc, súc tích, giải thích đúng trọng tâm. Không viết lan man vượt quá ${maxSecWords} từ.
-- TIÊU CHUẨN E-E-A-T & ĐỘ SÂU:
-  1. Phân tích chi tiết, giải thích rõ bản chất, không viết chung chung, sơ sài.
-  2. BẮT BUỘC có ví dụ thực tế / góc nhìn chuyên gia / trích dẫn mẹo thực chiến: "> 💡 **Lưu ý chuyên gia:** ...".
-  3. Nếu có so sánh, phân loại hoặc thông số → BẮT BUỘC dùng Bảng biểu Markdown (| Cột 1 | Cột 2 | Cột 3 |).
-  4. Sử dụng danh sách bullet points / đánh số để tăng trải nghiệm đọc.
-- Bắt đầu bằng ## ${sec.text}. Format Markdown chuẩn.`;
+- TIÊU CHUẨN E-E-A-T, GEO (AI SEARCH) & ĐỘ SÂU:
+  1. ĐOẠN TRẢ LỜI TRỰC TIẾP (GEO 40–60 từ): Ngay dưới dòng tiêu đề "## ${sec.text}", đoạn văn đầu tiên BẮT BUỘC dài khoảng 40–60 từ trả lời thẳng vào câu hỏi/vấn đề chính của mục đó để tối ưu trích dẫn trên AI Overviews, ChatGPT và Perplexity.
+  2. Phân tích chi tiết, giải thích rõ bản chất bằng số đo/tình huống cụ thể, không viết chung chung sơ sài.
+  3. Có ví dụ thực tế / góc nhìn thực chiến (có thể dùng "> **Lưu ý thực tế:** ..." khi thật sự cần nhấn mạnh, không dùng emoji trong heading).
+  4. Nếu có so sánh thông số hoặc chi phí thật → trình bày Bảng biểu Markdown (| Cột 1 | Cột 2 | Cột 3 |).
+- Bắt đầu bằng ## ${sec.text} (chỉ viết hoa chữ cái đầu câu và tên riêng). Format Markdown chuẩn.`;
             try {
               const secContent = await aiService.generate(secP, settings, { apiKeys });
               parts.push(secContent.trim());
@@ -375,7 +375,7 @@ router.post("/drafts/:id/auto-pipeline", async (req, res) => {
             parts.push(`## Câu hỏi thường gặp về ${keyword}\n\n${outline.faq.map(f => `### ${f.question}\n${f.answer || ""}`).join("\n\n")}`);
           }
 
-          const conclP = `Viết phần KẾT LUẬN & LỜI KHUYÊN HÀNH ĐỘNG (khoảng ${conclWords} từ, tiếng Việt) cho bài viết "${outline.title || keyword}". Tóm tắt điểm cốt lõi, đưa ra checklist hành động và lời kêu gọi hành động (CTA) tự nhiên. Format Markdown bắt đầu bằng ## Kết luận.`;
+          const conclP = `Viết phần HÀNH ĐỘNG TIẾP THEO cụ thể (khoảng ${conclWords} từ, tiếng Việt) cho bài viết "${outline.title || keyword}". Đặt một tiêu đề H2 cụ thể gắn với chủ đề bài (ví dụ "## Các bước kiểm tra nhanh trước khi triển khai..." — TUYỆT ĐỐI KHÔNG đặt tiêu đề là "## Kết luận" hay "## Tóm lại"), tổng hợp tiêu chí quyết định thực tế và lời khuyên hành động tự nhiên.`;
           try {
             const concl = await aiService.generate(conclP, settings, { apiKeys });
             parts.push(concl.trim());
@@ -409,7 +409,7 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
 1. **Experience (Trải nghiệm thực tế):** Chia sẻ case study, bài học từ các dự án thực tế, các lỗi sai phổ biến và cách khắc phục.
 2. **Expertise (Chuyên môn sâu):** Hướng dẫn từng bước (Step-by-step), giải thích tường tận nguyên lý, thuật ngữ chuyên ngành.
 3. **Authoritativeness (Thẩm quyền & Trực quan):** BẮT BUỘC có ít nhất 1-2 Bảng so sánh dữ liệu (Markdown table), trích dẫn số liệu / tip chuyên gia (dùng > blockquote).
-4. **Trustworthiness (Tin cậy & Cấu trúc):** Keyword chính trong 100 từ đầu tiên, viết sâu sắc đúng trọng tâm các heading, có phần FAQ chi tiết và Kết luận kèm CTA.
+4. **Trustworthiness & GEO (AI Search):** Keyword chính trong 100 từ đầu tiên; ngay dưới mỗi thẻ H2 phải mở đầu bằng 1 đoạn trả lời trực tiếp 40–60 từ đi thẳng vào trọng tâm; có phần FAQ chi tiết và mục hướng dẫn hành động cuối bài (không đặt tiêu đề rập khuôn là "Kết luận").
 5. Định dạng: Markdown chuẩn (##, ###, **, *, >, | table |).`;
           rawContent = await aiService.generate(writePrompt, settings, { apiKeys });
         }
@@ -861,7 +861,7 @@ ${styleTemplate ? `🎭 PHONG CÁCH:\n${styleTemplate.content}` : "🎭 TONE: Ch
 2. Mỗi H2 ít nhất 200 từ
 3. Keyword chính xuất hiện trong 100 từ đầu
 4. Đặt [IMG: mô tả ảnh] nơi nên chèn ảnh
-5. Cuối bài: Kết luận + CTA
+5. Ngay dưới mỗi H2 mở đầu bằng đoạn trả lời trực tiếp 40–60 từ chuẩn GEO; cuối bài đặt H2 hành động cụ thể theo chủ đề (không dùng tiêu đề "Kết luận") + CTA tự nhiên
 6. Format: Markdown (## cho H2, ### cho H3)
 7. Sử dụng bullet points, bảng khi phù hợp`;
 
@@ -1303,7 +1303,7 @@ ${styleTemplate ? `Phong cách: ${styleTemplate.content.slice(0, 200)}` : ""}
         const faqText = outline.faq.map(f => `### ${f.question}\n${f.answer || ""}`).join("\n\n");
         parts.push(`## Câu hỏi thường gặp về ${keyword}\n\n${faqText}`);
       }
-      const conclPrompt = `Viết phần KẾT LUẬN & LỜI KHUYÊN HÀNH ĐỘNG (150-200 từ, tiếng Việt) cho bài viết "${outline.title || keyword}". Tóm tắt điểm cốt lõi, đưa ra checklist hành động và lời kêu gọi hành động (CTA) tự nhiên. Format Markdown bắt đầu bằng ## Kết luận.`;
+      const conclPrompt = `Viết phần HÀNH ĐỘNG TIẾP THEO cụ thể (150-200 từ, tiếng Việt) cho bài viết "${outline.title || keyword}". Đặt một tiêu đề H2 cụ thể gắn với chủ đề bài (TUYỆT ĐỐI KHÔNG đặt tiêu đề là "## Kết luận" hay "## Tóm lại"), đưa ra hướng dẫn áp dụng thực tế và lời kêu gọi hành động tự nhiên.`;
       try {
         const concl = await aiService.generate(conclPrompt, settings, { apiKeys });
         parts.push(concl.trim());
@@ -1327,7 +1327,7 @@ ${draft.customPrompt ? `📝 HƯỚNG DẪN BỔ SUNG: ${draft.customPrompt}` : 
 1. **Experience (Trải nghiệm thực tế):** Chia sẻ case study, bài học từ các dự án thực tế, các lỗi sai phổ biến và cách khắc phục.
 2. **Expertise (Chuyên môn sâu):** Hướng dẫn từng bước (Step-by-step), giải thích tường tận nguyên lý, thuật ngữ chuyên ngành.
 3. **Authoritativeness (Thẩm quyền & Trực quan):** BẮT BUỘC có ít nhất 1-2 Bảng so sánh dữ liệu (Markdown table), trích dẫn số liệu / tip chuyên gia (dùng > blockquote).
-4. **Trustworthiness (Tin cậy & Cấu trúc):** Keyword chính trong 100 từ đầu tiên, mỗi H2 viết tối thiểu 300 từ, có phần FAQ chi tiết và Kết luận kèm CTA.
+4. **Trustworthiness & GEO (AI Search):** Keyword chính trong 100 từ đầu tiên, ngay dưới mỗi H2 mở đầu bằng đoạn trả lời trực tiếp 40–60 từ, mỗi H2 viết tối thiểu 300 từ, có phần FAQ chi tiết và mục hướng dẫn hành động cuối bài (không đặt tiêu đề rập khuôn là "Kết luận").
 5. Định dạng: Markdown chuẩn (##, ###, **, *, >, | table |).`;
       raw = await aiService.generate(writePrompt, settings, { apiKeys });
     }

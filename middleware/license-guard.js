@@ -41,6 +41,7 @@ async function licenseGuard(req, res, next) {
     req.authToken = "dev-token";
     req.userId = "dev-user";
     req.isAdmin = true;
+    req.user = { id: "dev-user", isAdmin: true, role: "admin" };
     return next();
   }
 
