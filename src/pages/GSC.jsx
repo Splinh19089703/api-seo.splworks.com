@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import GscActionRadarPanel from "../components/GscActionRadarPanel";
 
 const GSC_CONSOLE_URL = "https://search.google.com/search-console";
 const GSC_WELCOME_URL = "https://search.google.com/search-console/welcome";
@@ -835,6 +836,9 @@ export default function GSC() {
           <TrendChart data={trend} />
         )}
       </div>
+
+      {/* GSC Action Radar & 1-Click Post Optimizer (Top 4-20, Decay, Cannibalization, CTR + Undo) */}
+      {selectedSite && <GscActionRadarPanel siteUrl={selectedSite} days={days} />}
 
       {/* Table — Top Queries / Top Pages */}
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>

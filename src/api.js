@@ -559,6 +559,26 @@ export const api = {
     const q = new URLSearchParams({ siteUrl, days }).toString();
     return fetchApi(`/gsc/trend?${q}`);
   },
+  gscActionRadar: ({ siteUrl, days = 28, refresh = false }) => {
+    const q = new URLSearchParams({
+      siteUrl,
+      days,
+      ...(refresh ? { refresh: "1" } : {}),
+    }).toString();
+    return fetchApi(`/gsc/action-radar?${q}`);
+  },
+  gscInspectPage: (data) =>
+    fetchApi("/gsc/inspect-page", { method: "POST", body: data }),
+  gscOptimizePost: (data) =>
+    fetchApi("/gsc/optimize-post", { method: "POST", body: data }),
+  gscApplyOptimization: (data) =>
+    fetchApi("/gsc/apply-optimization", { method: "POST", body: data }),
+  gscRevisions: (pageUrl = "") => {
+    const q = pageUrl ? `?${new URLSearchParams({ pageUrl }).toString()}` : "";
+    return fetchApi(`/gsc/revisions${q}`);
+  },
+  gscUndoRevision: (revisionId) =>
+    fetchApi("/gsc/undo-revision", { method: "POST", body: { revisionId } }),
   gscClearCache: () => fetchApi("/gsc/clear-cache", { method: "POST" }),
 
   // ===== Google Analytics 4 (GA4) =====
@@ -588,6 +608,10 @@ export const api = {
   ga4Streams: (propertyId) => {
     const q = new URLSearchParams({ propertyId }).toString();
     return fetchApi(`/ga4/streams?${q}`);
+  },
+  ga4AiTraffic: ({ propertyId, days = 28 }) => {
+    const q = new URLSearchParams({ propertyId, days }).toString();
+    return fetchApi(`/ga4/ai-traffic?${q}`);
   },
   ga4ClearCache: () => fetchApi("/ga4/clear-cache", { method: "POST" }),
 

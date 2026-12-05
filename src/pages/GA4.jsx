@@ -155,7 +155,8 @@ export default function GA4() {
   const [devices, setDevices] = useState([]);
 
   // Tabs & Tables
-  const [activeTab, setActiveTab] = useState("events"); // events | pages | channels
+  const [activeTab, setActiveTab] = useState("events"); // events | pages | channels | ai
+  const [aiTraffic, setAiTraffic] = useState(null);
   const [eventFilterMode, setEventFilterMode] = useState("all"); // all | custom
   const [eventSearch, setEventSearch] = useState("");
   const [eventsData, setEventsData] = useState({
@@ -326,10 +327,11 @@ export default function GA4() {
     setExpandedEvent("");
 
     try {
-      const [overviewRes, eventsRes, pagesRes] = await Promise.allSettled([
+      const [overviewRes, eventsRes, pagesRes, aiRes] = await Promise.allSettled([
         api.ga4Overview({ propertyId: selectedProperty, days, channel }),
         api.ga4Events({ propertyId: selectedProperty, days, channel, limit: 200 }),
         api.ga4Pages({ propertyId: selectedProperty, days, channel, limit: 100 }),
+        api.ga4AiTraffic({ propertyId: selectedProperty, days }),
       ]);
 
       if (!mountedRef.current) return;
@@ -355,6 +357,10 @@ export default function GA4() {
 
       if (pagesRes.status === "fulfilled") {
         setPages(pagesRes.value.pages || []);
+      }
+
+      if (aiRes.status === "fulfilled") {
+        setAiTraffic(aiRes.value || null);
       }
     } finally {
       if (mountedRef.current) {
@@ -1101,6 +1107,21 @@ export default function GA4() {
           }
           color="#ec4899"
         />
+        <StatCard
+          icon="🤖"
+          label="AI Search Traffic (GEO)"
+          value={
+            loading
+              ? "…"
+              : (aiTraffic?.summary?.aiSessions ?? 0).toLocaleString("vi-VN")
+          }
+          sub={
+            aiTraffic?.summary
+              ? `${aiTraffic.summary.aiShareOfSitePct}% tổng phiên · ${aiTraffic.summary.enginesCount} AI`
+              : "ChatGPT, Perplexity, Gemini..."
+          }
+          color="#8b5cf6"
+        />
       </div>
 
       {/* Daily Trend Chart */}
@@ -1148,6 +1169,15 @@ export default function GA4() {
           >
             🌐 Nguồn lưu lượng & Thiết bị{" "}
             {channels.length > 0 && <span className="gsc-tab-count">{channels.length}</span>}
+          </button>
+          <button
+            className={`gsc-table-tab${activeTab === "ai" ? " active" : ""}`}
+            onClick={() => setActiveTab("ai")}
+          >
+            🤖 AI Search & Trích dẫn GEO{" "}
+            {(aiTraffic?.summary?.aiSessions || 0) > 0 && (
+              <span className="gsc-tab-count">{aiTraffic.summary.aiSessions}</span>
+            )}
           </button>
         </div>
 
@@ -1466,6 +1496,110 @@ export default function GA4() {
                       <td style={{ textAlign: "right", color: "#10b981", fontWeight: 600 }}>{c.engagementRate}%</td>
                       <td style={{ textAlign: "right" }}>{c.events.toLocaleString("vi-VN")}</td>
                       <td style={{ textAlign: "right", fontWeight: 600 }}>{c.keyEvents.toLocaleString("vi-VN")}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* ─── TAB 4: AI SEARCH & ANSWER ENGINE REFERRALS (GEO AI-010) ─── */}
+        {activeTab === "ai" && (
+          <div style={{ padding: 16 }}>
+            <div
+              style={{
+                padding: "12px 16px",
+                borderRadius: 10,
+                background: "rgba(139, 92, 246, 0.08)",
+                border: "1px solid rgba(139, 92, 246, 0.25)",
+                marginBottom: 16,
+                fontSize: 13,
+                lineHeight: 1.5,
+              }}
+            >
+              <strong>🤖 Đo lường AI Search & Answer Engines (Tiêu chí AI-010):</strong>{" "}
+              Tự động bóc tách lượt người dùng nhấp từ link trích dẫn trong câu trả lời của{" "}
+              <strong>ChatGPT, Perplexity, Google Gemini, Microsoft Copilot, Claude, DeepSeek, Grok</strong>{" "}
+              vào thẳng các bài viết trên website ({days} ngày qua).
+            </div>
+
+            {(aiTraffic?.engines || []).length > 0 && (
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+                {aiTraffic.engines.map((eng) => (
+                  <div
+                    key={eng.engine}
+                    style={{
+                      flex: "1 1 200px",
+                      padding: "12px 16px",
+                      borderRadius: 10,
+                      background: "var(--bg-surface)",
+                      border: "1px solid var(--border-light)",
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                      {eng.icon} {eng.engine}{" "}
+                      <span style={{ fontSize: 11, color: "#8b5cf6", fontWeight: 700 }}>
+                        ({eng.sharePct}%)
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 21, fontWeight: 800, marginTop: 4 }}>
+                      {eng.sessions.toLocaleString("vi-VN")}{" "}
+                      <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>
+                        phiên ({eng.users.toLocaleString("vi-VN")} người)
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                      Tương tác: <strong style={{ color: "#10b981" }}>{eng.engagementRate}%</strong> · Key Events:{" "}
+                      <strong>{eng.keyEvents}</strong>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>
+              📄 Các URL / Bài viết được công cụ AI trích dẫn & kéo lưu lượng về:
+            </div>
+            <table className="data-table gsc-table">
+              <thead>
+                <tr>
+                  <th>Bài viết / Đường dẫn được AI giới thiệu</th>
+                  <th style={{ width: 150 }}>Nguồn AI</th>
+                  <th style={{ width: 95, textAlign: "right" }}>Phiên</th>
+                  <th style={{ width: 105, textAlign: "right" }}>Người dùng</th>
+                  <th style={{ width: 110, textAlign: "right" }}>Tương tác</th>
+                  <th style={{ width: 105, textAlign: "right" }}>Key Events</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tableLoading ? (
+                  <SkeletonRows count={6} cols={6} />
+                ) : (aiTraffic?.pages || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: "center", padding: 36, color: "var(--text-muted)" }}>
+                      Chưa ghi nhận lượt nhấp referral từ các công cụ AI trong {days} ngày qua. Hãy mở đầu các mục H2 bằng đoạn trả lời trực tiếp 40–60 từ (GEO) và cho phép OAI-SearchBot / PerplexityBot trong robots.txt.
+                    </td>
+                  </tr>
+                ) : (
+                  aiTraffic.pages.map((p, idx) => (
+                    <tr key={`${p.pagePath}-${p.rawSource}-${idx}`}>
+                      <td>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{p.pageTitle || p.pagePath}</div>
+                        <div style={{ fontSize: 11.5, color: "#6366f1", wordBreak: "break-all" }}>
+                          {p.pagePath}
+                        </div>
+                      </td>
+                      <td style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {p.icon} {p.engine}
+                        <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400 }}>
+                          {p.rawSource}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: "right", fontWeight: 700 }}>{p.sessions.toLocaleString("vi-VN")}</td>
+                      <td style={{ textAlign: "right" }}>{p.users.toLocaleString("vi-VN")}</td>
+                      <td style={{ textAlign: "right", color: "#10b981", fontWeight: 600 }}>{p.engagementRate}%</td>
+                      <td style={{ textAlign: "right", fontWeight: 600 }}>{p.keyEvents.toLocaleString("vi-VN")}</td>
                     </tr>
                   ))
                 )}

@@ -823,8 +823,10 @@ function AiProviderSection() {
           ],
           openrouter: [
             { id: "meta/muse-image", label: "Meta Muse Image 1.0 (Siêu nét, chuẩn bố cục — $0.01/ảnh)", group: "Meta Superintelligence (Đề xuất)" },
+            { id: "recraft/recraft-v4.1-flash-v2:free", label: "Recraft V4.1 Flash V2 (🟢 MIỄN PHÍ $0.00)", group: "OpenRouter Free ($0.00)" },
             { id: "google/gemini-2.5-flash-image", label: "Gemini 2.5 Flash Image (Nano Banana)", group: "Google Gemini Image" },
             { id: "google/gemini-3.1-flash-image-preview", label: "Gemini 3.1 Flash Image (Nano Banana 2)", group: "Google Gemini Image" },
+            { id: "black-forest-labs/flux-3-image", label: "FLUX.3 Image (Mới nhất)", group: "Black Forest Labs (FLUX)" },
             { id: "black-forest-labs/flux.2-flex", label: "FLUX.2 Flex (Sắc nét)", group: "Black Forest Labs (FLUX)" },
             { id: "black-forest-labs/flux.2-pro", label: "FLUX.2 Pro (Studio)", group: "Black Forest Labs (FLUX)" },
             { id: "openai/gpt-image-1", label: "GPT Image 1 via OR", group: "OpenAI via OpenRouter" },
