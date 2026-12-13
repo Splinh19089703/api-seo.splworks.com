@@ -276,6 +276,25 @@ export const api = {
       method: "POST",
       body: data,
     }),
+  getOrphanLinkRadar: (pid) =>
+    fetchApi(`/projects/${pid}/internal-links/orphan-radar`),
+  suggestReverseLinks: (pid, data) =>
+    fetchApi(`/projects/${pid}/internal-links/reverse-suggest`, {
+      method: "POST",
+      body: data,
+    }),
+  applyReverseLinks: (pid, data) =>
+    fetchApi(`/projects/${pid}/internal-links/reverse-apply`, {
+      method: "POST",
+      body: data,
+    }),
+  getReverseLinkRevisions: (pid) =>
+    fetchApi(`/projects/${pid}/internal-links/revisions`),
+  undoReverseLinkRevision: (pid, revisionId) =>
+    fetchApi(`/projects/${pid}/internal-links/undo-revision`, {
+      method: "POST",
+      body: { revisionId },
+    }),
 
   // Settings
   getSettings: () => fetchApi("/settings"),
@@ -336,6 +355,19 @@ export const api = {
     fetchApi(`/audit/${id}/ai-analyze`, { method: "POST", body: { pageUrl } }),
   aiMetaRewrite: (id, pageUrl) =>
     fetchApi(`/audit/${id}/ai-meta`, { method: "POST", body: { pageUrl } }),
+  getAuditFixCenter: (id) => fetchApi(`/audit/${id}/fix-center`),
+  previewAuditFix: (id, data) =>
+    fetchApi(`/audit/${id}/fix-preview`, { method: "POST", body: data }),
+  applyAuditFix: (id, data) =>
+    fetchApi(`/audit/${id}/fix-apply`, { method: "POST", body: data }),
+  applyAuditBatchFreeFix: (id, data) =>
+    fetchApi(`/audit/${id}/fix-batch-free`, { method: "POST", body: data }),
+  suggestAuditOrphanLinks: (id, data) =>
+    fetchApi(`/audit/${id}/fix-orphan-suggest`, { method: "POST", body: data }),
+  applyAuditOrphanLinks: (id, data) =>
+    fetchApi(`/audit/${id}/fix-orphan-apply`, { method: "POST", body: data }),
+  undoAuditFix: (id, revisionId) =>
+    fetchApi(`/audit/${id}/undo-fix`, { method: "POST", body: { revisionId } }),
 
   // Content Pipeline
   research: (data) =>

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { api } from "../api";
+import AuditFixCenterTab from "../components/AuditFixCenterTab";
 
 export default function AuditDetail() {
   const { id } = useParams();
@@ -69,6 +70,11 @@ export default function AuditDetail() {
     { id: "overview", label: "Tổng quan" },
     { id: "pages", label: "Trang", count: audit.totalPages },
     { id: "issues", label: "Vấn đề", count: (audit.issues || []).length },
+    {
+      id: "fix-center",
+      label: "🛠️ Fix Center 1-Click",
+      count: (audit.issues || []).length > 0 ? "1-Click" : undefined,
+    },
   ];
 
   return (
@@ -119,6 +125,33 @@ export default function AuditDetail() {
       {/* OVERVIEW TAB */}
       {activeTab === "overview" && (
         <div>
+          {(audit.issues || []).length > 0 && audit.status === "completed" && (
+            <div
+              className="card"
+              style={{
+                marginBottom: 20,
+                padding: "12px 16px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+                background: "linear-gradient(135deg, rgba(16,185,129,0.1), rgba(99,102,241,0.1))",
+                border: "1px solid rgba(16,185,129,0.3)",
+              }}
+            >
+              <div style={{ fontSize: 13 }}>
+                🛠️ <strong>Mới: Fix Center 1-Click</strong> — Tự động điền thẻ Alt ảnh thiếu, hạ H1 thừa, dọn link 404 (0 Credit), viết lại Meta RankMath/Yoast và cứu trang mồ côi có kèm <strong>Undo Snapshot</strong>!
+              </div>
+              <button
+                className="btn btn-primary btn-sm"
+                style={{ background: "#10b981", borderColor: "#10b981" }}
+                onClick={() => setActiveTab("fix-center")}
+              >
+                Mở Fix Center 1-Click →
+              </button>
+            </div>
+          )}
           <div
             style={{
               display: "flex",
@@ -640,6 +673,15 @@ export default function AuditDetail() {
             })}
           </div>
         </div>
+      )}
+
+      {/* FIX CENTER 1-CLICK TAB */}
+      {activeTab === "fix-center" && (
+        <AuditFixCenterTab
+          auditId={id}
+          domain={audit.domain}
+          onAuditUpdated={() => api.getAudit(id).then(setAudit).catch(() => {})}
+        />
       )}
 
       {/* URL DETAIL SLIDE-OVER */}
