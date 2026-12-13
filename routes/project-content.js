@@ -3,6 +3,9 @@ const router = express.Router();
 const storage = require("../services/storage");
 const { validateArticle } = require("../services/content-validator");
 const { resolveApiKeys } = require("../services/api-key-pool");
+const reverseLinksService = require("../services/reverse-links-service");
+const gscOptimizer = require("../services/gsc-optimizer-service");
+const { consumeCredits, getCreditUsage } = require("../middleware/ai-credit-tracker");
 
 // In-memory set of cancelled clustering IDs (for stopping background processes)
 const cancelledClusterings = new Set();
@@ -3681,6 +3684,119 @@ router.post("/:projectId/internal-links/push-wp", async (req, res) => {
   } catch (e) {
     console.error("[Internal-Links] Push WP error:", e.message);
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ===== Reverse Internal Links Ngữ Cảnh & Radar Cứu Bài Mồ Côi (WriAI + Checklist 2027) =====
+
+router.get("/:projectId/internal-links/orphan-radar", async (req, res) => {
+  try {
+    const project = await getProjectOr404(req.params.projectId, res, req.userId);
+    if (!project) return;
+    const result = await reverseLinksService.scanOrphanAndLinkGraph({
+      userId: req.userId,
+      projectId: project.id,
+      siteUrl: project.domain || "",
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/:projectId/internal-links/reverse-suggest", async (req, res) => {
+  try {
+    const project = await getProjectOr404(req.params.projectId, res, req.userId);
+    if (!project) return;
+    const {
+      targetUrl = "",
+      targetArticleId = "",
+      targetTitle = "",
+      targetKeywords = [],
+      maxSuggestions = 6,
+      useAiBridge = false,
+    } = req.body || {};
+
+    if (useAiBridge && !req.isAdmin && process.env.DEV_SKIP_AUTH !== "true") {
+      const usage = await getCreditUsage(req.userId, req.license);
+      if (usage.remaining < 1) {
+        return res.status(403).json({
+          error: `Đã hết AI credits tháng này (${usage.used}/${usage.limit}). Bạn vẫn có thể dùng chế độ Khớp ngữ cảnh nhanh (0 Credit).`,
+          code: "AI_CREDITS_EXCEEDED",
+          upgradeRequired: true,
+        });
+      }
+    }
+
+    const result = await reverseLinksService.suggestReverseLinks({
+      userId: req.userId,
+      projectId: project.id,
+      siteUrl: project.domain || "",
+      targetUrl,
+      targetArticleId,
+      targetTitle,
+      targetKeywords,
+      maxSuggestions,
+      useAiBridge: Boolean(useAiBridge),
+    });
+
+    if (result.usedAiCredits > 0 && !req.isAdmin) {
+      await consumeCredits(req.userId, "text", 1).catch(() => {});
+    }
+
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/:projectId/internal-links/reverse-apply", async (req, res) => {
+  try {
+    const project = await getProjectOr404(req.params.projectId, res, req.userId);
+    if (!project) return;
+    const { targetUrl = "", targetTitle = "", selections = [] } = req.body || {};
+    const result = await reverseLinksService.applyReverseLinks({
+      userId: req.userId,
+      projectId: project.id,
+      siteUrl: project.domain || "",
+      targetUrl,
+      targetTitle,
+      selections,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.get("/:projectId/internal-links/revisions", async (req, res) => {
+  try {
+    const project = await getProjectOr404(req.params.projectId, res, req.userId);
+    if (!project) return;
+    const revisions = await reverseLinksService.listReverseLinkRevisions({
+      userId: req.userId,
+      projectId: project.id,
+      siteUrl: project.domain || "",
+    });
+    res.json({ revisions });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/:projectId/internal-links/undo-revision", async (req, res) => {
+  try {
+    const project = await getProjectOr404(req.params.projectId, res, req.userId);
+    if (!project) return;
+    const { revisionId } = req.body || {};
+    if (!revisionId) return res.status(400).json({ error: "revisionId là bắt buộc" });
+    const out = await gscOptimizer.undoOptimizationRevision({
+      userId: req.userId,
+      revisionId,
+    });
+    res.json(out);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

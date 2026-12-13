@@ -2,7 +2,10 @@ const express = require("express");
 const router = express.Router();
 const storage = require("../services/storage");
 const auditService = require("../services/audit-service");
+const auditFixService = require("../services/audit-fix-service");
+const reverseLinksService = require("../services/reverse-links-service");
 const { featureGate } = require("../middleware/license-guard");
+const { consumeCredits, getCreditUsage } = require("../middleware/ai-credit-tracker");
 const { resolveApiKeys } = require("../services/api-key-pool");
 const { isSafeExternalUrl } = require("../services/url-scraper");
 
@@ -1011,6 +1014,258 @@ router.post("/rewrite-status-batch", async (req, res) => {
     res.json(statusMap);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================================================
+// 🛠️ SEO AUDIT FIX CENTER 1-CLICK (WriAI + Checklist SEO 2027 — Cụm 2 & Cụm 3)
+// ============================================================================
+
+/**
+ * GET /api/audit/:id/fix-center
+ * Tổng hợp các nhóm lỗi có thể sửa 1-Click:
+ *  - 🟢 Sửa miễn phí 0 Credit (alt_autofill, heading_hierarchy, link_hygiene)
+ *  - 🟣 Sửa bằng AI 1 Credit/trang (ai_meta_rewrite, ai_thin_expand)
+ *  - 🔗 Cứu trang mồ côi bằng Reverse Internal Links (orphan_rescue)
+ *  - ↩️ Lịch sử Undo Snapshot (post-revisions)
+ */
+router.get("/:id/fix-center", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+    const overview = await auditFixService.getFixCenterOverview({
+      userId: req.userId,
+      audit,
+    });
+    res.json({ success: true, ...overview });
+  } catch (error) {
+    console.error("[Audit FixCenter] Overview error:", error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/fix-preview
+ * Body: { pageUrl, fixType }
+ * Xem trước Trước / Sau cho 1 URL trước khi đẩy lên WordPress
+ */
+router.post("/:id/fix-preview", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const { pageUrl, fixType } = req.body || {};
+    if (!pageUrl || !fixType) {
+      return res.status(400).json({ error: "pageUrl và fixType là bắt buộc" });
+    }
+
+    const isAi = ["ai_meta_rewrite", "ai_thin_expand"].includes(fixType);
+    if (isAi && !req.isAdmin && process.env.DEV_SKIP_AUTH !== "true") {
+      const usage = await getCreditUsage(req.userId, req.license);
+      if (usage.remaining < 1) {
+        return res.status(403).json({
+          error: `Đã hết AI credits tháng này (${usage.used}/${usage.limit}). Bạn vẫn có thể sử dụng toàn bộ nhóm Sửa miễn phí 0 Credit.`,
+          code: "AI_CREDITS_EXCEEDED",
+          used: usage.used,
+          limit: usage.limit,
+          upgradeRequired: true,
+        });
+      }
+    }
+
+    const result = await auditFixService.previewPageFix({
+      userId: req.userId,
+      audit,
+      pageUrl,
+      fixType,
+    });
+
+    if (result.creditsUsed > 0 && !req.isAdmin) {
+      await consumeCredits(req.userId, "text", 1).catch(() => {});
+    }
+
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("[Audit FixCenter] Preview error:", error.message);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/fix-apply
+ * Body: { pageUrl, fixType, patchPayload }
+ * Đẩy bản sửa lỗi 1-Click lên WordPress + lưu Snapshot Undo post-revisions
+ */
+router.post("/:id/fix-apply", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const { pageUrl, fixType, patchPayload = {} } = req.body || {};
+    if (!pageUrl || !fixType) {
+      return res.status(400).json({ error: "pageUrl và fixType là bắt buộc" });
+    }
+
+    const result = await auditFixService.applyPageFixToWp({
+      userId: req.userId,
+      audit,
+      pageUrl,
+      fixType,
+      patchPayload,
+    });
+    res.json(result);
+  } catch (error) {
+    console.error("[Audit FixCenter] Apply error:", error.message);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/fix-batch-free
+ * Body: { fixType, urls: [] }
+ * Sửa hàng loạt 1-Click cho nhóm Miễn Phí (0 Credit, tối đa 15 trang/lượt, mỗi trang có Snapshot Undo riêng)
+ */
+router.post("/:id/fix-batch-free", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const { fixType, urls = [] } = req.body || {};
+    if (!fixType || !Array.isArray(urls)) {
+      return res.status(400).json({ error: "fixType và danh sách urls[] là bắt buộc" });
+    }
+
+    const result = await auditFixService.applyBatchFreeFixes({
+      userId: req.userId,
+      audit,
+      fixType,
+      urls,
+    });
+    res.json(result);
+  } catch (error) {
+    console.error("[Audit FixCenter] Batch Free error:", error.message);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/fix-orphan-suggest
+ * Body: { targetUrl, targetTitle, targetKeywords, maxSuggestions, useAiBridge }
+ * Tìm các bài viết cũ liên quan trên website để cấy Reverse Internal Link cứu trang mồ côi
+ */
+router.post("/:id/fix-orphan-suggest", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const {
+      targetUrl = "",
+      targetTitle = "",
+      targetKeywords = [],
+      maxSuggestions = 5,
+      useAiBridge = false,
+    } = req.body || {};
+
+    if (!targetUrl) {
+      return res.status(400).json({ error: "targetUrl là bắt buộc" });
+    }
+
+    if (useAiBridge && !req.isAdmin && process.env.DEV_SKIP_AUTH !== "true") {
+      const usage = await getCreditUsage(req.userId, req.license);
+      if (usage.remaining < 1) {
+        return res.status(403).json({
+          error: `Đã hết AI credits tháng này (${usage.used}/${usage.limit}). Vui lòng tắt tuỳ chọn AI câu đệm để dùng chế độ Khớp ngữ cảnh nhanh (0 Credit).`,
+          code: "AI_CREDITS_EXCEEDED",
+          upgradeRequired: true,
+        });
+      }
+    }
+
+    const result = await reverseLinksService.suggestReverseLinks({
+      userId: req.userId,
+      siteUrl: audit.domain,
+      targetUrl,
+      targetTitle,
+      targetKeywords,
+      maxSuggestions,
+      useAiBridge: Boolean(useAiBridge),
+    });
+
+    if (result.usedAiCredits > 0 && !req.isAdmin) {
+      await consumeCredits(req.userId, "text", 1).catch(() => {});
+    }
+
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("[Audit FixCenter] Orphan suggest error:", error.message);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/fix-orphan-apply
+ * Body: { targetUrl, targetTitle, selections: [] }
+ * Áp dụng chèn Reverse Internal Links lên các bài viết cũ trên WordPress để cứu trang mồ côi
+ */
+router.post("/:id/fix-orphan-apply", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const { targetUrl = "", targetTitle = "", selections = [] } = req.body || {};
+    if (!targetUrl) {
+      return res.status(400).json({ error: "targetUrl là bắt buộc" });
+    }
+
+    const result = await reverseLinksService.applyReverseLinks({
+      userId: req.userId,
+      siteUrl: audit.domain,
+      targetUrl,
+      targetTitle,
+      selections,
+    });
+
+    if (result.appliedCount > 0) {
+      const prevHistory = Array.isArray(audit.fixedHistory) ? [...audit.fixedHistory] : [];
+      prevHistory.unshift({
+        pageUrl: targetUrl,
+        fixType: "orphan_rescue",
+        revisionId: result.applied?.[0]?.revisionId || null,
+        fixedAt: new Date().toISOString(),
+        restoredAt: null,
+      });
+      await storage.update("audits", audit.id, { fixedHistory: prevHistory });
+    }
+
+    res.json(result);
+  } catch (error) {
+    console.error("[Audit FixCenter] Orphan apply error:", error.message);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/audit/:id/undo-fix
+ * Body: { revisionId }
+ * Hoàn tác 1-Click bài viết WordPress về nguyên trạng trước khi sửa
+ */
+router.post("/:id/undo-fix", async (req, res) => {
+  try {
+    const audit = await storage.getByIdForUser("audits", req.params.id, req.userId);
+    if (!audit) return res.status(404).json({ error: "Không tìm thấy báo cáo Audit" });
+
+    const { revisionId } = req.body || {};
+    if (!revisionId) return res.status(400).json({ error: "revisionId là bắt buộc" });
+
+    const result = await auditFixService.undoAuditFix({
+      userId: req.userId,
+      audit,
+      revisionId,
+    });
+    res.json(result);
+  } catch (error) {
+    console.error("[Audit FixCenter] Undo error:", error.message);
+    res.status(400).json({ error: error.message });
   }
 });
 
