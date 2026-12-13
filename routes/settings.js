@@ -293,6 +293,7 @@ router.post("/wp-sites/:id/test-plugin", async (req, res) => {
     await storage.update("wp-sites", req.params.id, {
       connectionMode: publicResult.success ? 'plugin' : site.connectionMode,
       pluginCapabilities: publicResult.success ? publicResult.capabilities : null,
+      ...(publicResult.plugin_version ? { pluginVersion: publicResult.plugin_version } : {}),
       ...(!site.webhookSecret && syncedWebhookSecret
         ? { webhookSecret: syncedWebhookSecret }
         : {}),
@@ -356,6 +357,7 @@ router.post("/wp-sites/:id/test", async (req, res) => {
     await storage.update("wp-sites", req.params.id, {
       ...(publicResult.connectionMode ? { connectionMode: publicResult.connectionMode } : {}),
       ...(publicResult.capabilities ? { pluginCapabilities: publicResult.capabilities } : {}),
+      ...(publicResult.plugin_version ? { pluginVersion: publicResult.plugin_version } : {}),
       ...(!site.webhookSecret && syncedWebhookSecret
         ? { webhookSecret: syncedWebhookSecret }
         : {}),
@@ -403,6 +405,116 @@ router.delete("/wp-sites/:id", async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// === SPLSEO Connector v2.0 Remote Control (Switches, Redirects 301, 404 Monitor, /llms.txt) ===
+async function getOwnedPluginSiteOrError(req, res) {
+  const site = await storage.getByIdForUser("wp-sites", req.params.id, req.userId);
+  if (!site) {
+    res.status(404).json({ error: "Không tìm thấy kết nối WordPress" });
+    return null;
+  }
+  if (!site.pluginApiKey) {
+    res.status(400).json({ error: "Site này chưa cấu hình SPLSEO Plugin API Key. Hãy cài SPLSEO Connector v2.0 và nhập API Key." });
+    return null;
+  }
+  return site;
+}
+
+function formatRemotePluginError(err) {
+  const status = err.response?.status;
+  if (status === 404) {
+    return "Website đang chạy bản SPLSEO Connector v1.0 cũ. Hãy tải bản v2.0 (.zip) cập nhật lên WordPress để mở khóa bộ Công tắc 0-Bloat, Redirect 301 & /llms.txt!";
+  }
+  return err.response?.data?.message || err.message || "Lỗi giao tiếp với SPLSEO Connector Plugin";
+}
+
+router.get("/wp-sites/:id/plugin-switches", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.getPluginSwitches(site);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.post("/wp-sites/:id/plugin-switches", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.updatePluginSwitches(site, req.body?.switches || req.body || {});
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.get("/wp-sites/:id/plugin-redirects", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.getPluginRedirects(site, Number(req.query.limit) || 200);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.post("/wp-sites/:id/plugin-redirects", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.savePluginRedirect(site, req.body || {});
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.delete("/wp-sites/:id/plugin-redirects/:ruleId", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.deletePluginRedirect(site, req.params.ruleId);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.get("/wp-sites/:id/plugin-404-logs", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.getPlugin404Logs(site, Number(req.query.limit) || 100);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.delete("/wp-sites/:id/plugin-404-logs", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.clearPlugin404Logs(site);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
+  }
+});
+
+router.get("/wp-sites/:id/plugin-llms-preview", async (req, res) => {
+  try {
+    const site = await getOwnedPluginSiteOrError(req, res);
+    if (!site) return;
+    const data = await wpService.getPluginLlmsPreview(site);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: formatRemotePluginError(err) });
   }
 });
 

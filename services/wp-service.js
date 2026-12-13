@@ -523,7 +523,7 @@ class WpService {
     const hasBasicAuth = Boolean(config.username && cleanPass && cleanPass !== "••••••••");
     const hasPluginKey = Boolean(config.pluginApiKey && config.pluginApiKey !== "••••••••");
 
-    if (hasPluginKey && postType === "post") {
+    if (hasPluginKey && (postType === "post" || postType === "page")) {
       try {
         const pluginBody = {
           ...(payload.title !== undefined ? { title: payload.title } : {}),
@@ -663,6 +663,84 @@ class WpService {
     const resp = await axios.get(url, {
       headers: this._pluginHeaders(config),
       timeout: 10000,
+    });
+    return resp.data;
+  }
+
+  // ===========================
+  // SPLSEO Connector v2.0 Remote Optimization Controls
+  // ===========================
+
+  async getPluginSwitches(config) {
+    const url = await this._pluginUrl(config, "/switches");
+    const resp = await axios.get(url, {
+      headers: this._pluginHeaders(config),
+      timeout: 12000,
+    });
+    return resp.data;
+  }
+
+  async updatePluginSwitches(config, switches = {}) {
+    const url = await this._pluginUrl(config, "/switches");
+    const resp = await axios.post(url, { switches }, {
+      headers: this._pluginHeaders(config),
+      timeout: 15000,
+    });
+    return resp.data;
+  }
+
+  async getPluginRedirects(config, limit = 200) {
+    const url = await this._pluginUrl(config, "/redirects");
+    const resp = await axios.get(url, {
+      headers: this._pluginHeaders(config),
+      params: { limit },
+      timeout: 12000,
+    });
+    return resp.data;
+  }
+
+  async savePluginRedirect(config, payload = {}) {
+    const url = await this._pluginUrl(config, "/redirects");
+    const resp = await axios.post(url, payload, {
+      headers: this._pluginHeaders(config),
+      timeout: 15000,
+    });
+    return resp.data;
+  }
+
+  async deletePluginRedirect(config, redirectId) {
+    const url = await this._pluginUrl(config, `/redirects/${encodeURIComponent(redirectId)}`);
+    const resp = await axios.delete(url, {
+      headers: this._pluginHeaders(config),
+      timeout: 12000,
+    });
+    return resp.data;
+  }
+
+  async getPlugin404Logs(config, limit = 100) {
+    const url = await this._pluginUrl(config, "/404-logs");
+    const resp = await axios.get(url, {
+      headers: this._pluginHeaders(config),
+      params: { limit },
+      timeout: 12000,
+    });
+    return resp.data;
+  }
+
+  async clearPlugin404Logs(config) {
+    const url = await this._pluginUrl(config, "/404-logs");
+    const resp = await axios.delete(url, {
+      headers: this._pluginHeaders(config),
+      timeout: 12000,
+    });
+    return resp.data;
+  }
+
+  async getPluginLlmsPreview(config) {
+    const url = await this._pluginUrl(config, "/llms-preview");
+    const resp = await axios.get(url, {
+      headers: this._pluginHeaders(config),
+      timeout: 15000,
     });
     return resp.data;
   }
