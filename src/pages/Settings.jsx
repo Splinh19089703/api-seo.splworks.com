@@ -1046,12 +1046,22 @@ function PublishingSection() {
         <div>
           <h2 style={{ fontSize: 18 }}>Nền tảng đăng bài</h2>
           <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-            Quản lý kết nối WordPress (SPLSEO Connector Plugin hoặc Application Password)
+            Quản lý kết nối WordPress (SPLSEO Connector Plugin v2.0 hoặc Application Password)
           </p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowModal(true)}>
-          ➕ Thêm Site
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <a
+            href="/splseo-connector.zip"
+            download="splseo-connector.zip"
+            className="btn btn-secondary"
+            style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            📥 Tải Plugin WP v2.0 (.zip)
+          </a>
+          <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+            ➕ Thêm Site
+          </button>
+        </div>
       </div>
 
       {/* Platform tabs */}
@@ -1191,7 +1201,11 @@ function PublishingSection() {
                     lineHeight: 1.5,
                   }}
                 >
-                  💡 Vào WordPress Admin → <b>Cài đặt → SPLSEO Connector</b> để copy <b>API Key</b> và <b>Webhook Secret</b> dán vào dưới đây.
+                  💡 Cài đặt{" "}
+                  <a href="/splseo-connector.zip" download="splseo-connector.zip" style={{ fontWeight: 700 }}>
+                    📥 SPLSEO Connector v2.0 (.zip)
+                  </a>{" "}
+                  lên WordPress → vào <b>Cài đặt → SPLSEO Connector</b> để copy <b>API Key</b> dán vào dưới đây (hỗ trợ đồng bộ RankMath/Yoast, Redirect 301, WebP, Watermark & <code>/llms.txt</code>).
                 </div>
                 <div className="form-group">
                   <label>🔑 Plugin API Key *</label>

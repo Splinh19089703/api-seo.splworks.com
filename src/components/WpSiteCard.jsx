@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api } from "../api";
+import WpPluginOptimizerModal from "./WpPluginOptimizerModal";
 
 /**
  * WpSiteCard — Card hiển thị thông tin 1 WP site với:
@@ -24,6 +25,7 @@ export default function WpSiteCard({ site, onUpdate, onDelete }) {
   const [saving, setSaving] = useState(false);
   const [pluginTesting, setPluginTesting] = useState(false);
   const [pluginStatus, setPluginStatus] = useState(site.pluginCapabilities || null);
+  const [showOptimizerModal, setShowOptimizerModal] = useState(false);
 
   // Sync with prop updates (after test persists)
   useEffect(() => {
@@ -166,8 +168,13 @@ export default function WpSiteCard({ site, onUpdate, onDelete }) {
           {(site.pluginApiKey || pluginStatus) && (
             <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
               <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 8, background: "rgba(99,102,241,0.15)", color: "#818cf8", fontWeight: 600 }}>
-                🔌 Plugin API
+                🔌 Plugin {site.pluginVersion ? `v${site.pluginVersion}` : "API"}
               </span>
+              {(pluginStatus?.llms_txt || site.pluginCapabilities?.llms_txt) && (
+                <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 8, background: "rgba(59,130,246,0.15)", color: "#60a5fa", fontWeight: 600 }}>
+                  🤖 /llms.txt
+                </span>
+              )}
               {(pluginStatus?.rankmath || site.pluginCapabilities?.rankmath) && (
                 <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 8, background: "rgba(16,185,129,0.15)", color: "#10b981", fontWeight: 600 }}>
                   ✅ RankMath
@@ -188,6 +195,15 @@ export default function WpSiteCard({ site, onUpdate, onDelete }) {
 
           {/* Actions */}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {site.pluginApiKey && (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => setShowOptimizerModal(true)}
+                style={{ fontSize: 12, background: "linear-gradient(135deg, #6366f1, #8b5cf6)", border: "none" }}
+              >
+                ⚙️ Tối ưu v2.0
+              </button>
+            )}
             <button
               className="btn btn-sm btn-secondary"
               onClick={handleTest}
@@ -216,6 +232,12 @@ export default function WpSiteCard({ site, onUpdate, onDelete }) {
               🗑️ Xóa
             </button>
           </div>
+          {showOptimizerModal && (
+            <WpPluginOptimizerModal
+              site={site}
+              onClose={() => setShowOptimizerModal(false)}
+            />
+          )}
         </>
       ) : (
         /* ── Edit Form (inline) ── */

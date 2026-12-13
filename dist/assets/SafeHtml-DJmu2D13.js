@@ -1,0 +1,1 @@
+import{j as s}from"./index-hEIK93_X.js";import{p as i}from"./purify.es-LQkvcK5U.js";function p({html:t,className:r,style:e,as:n="div",sanitizeConfig:a}){const o=i.sanitize(t||"",{USE_PROFILES:{html:!0},ADD_ATTR:["target","rel","loading"],...a});return s.jsx(n,{className:r,style:e,dangerouslySetInnerHTML:{__html:o}})}export{p as S};

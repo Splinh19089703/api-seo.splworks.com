@@ -498,9 +498,35 @@ export const api = {
   wooPush: (data) =>
     fetchApi("/woo/push", { method: "POST", body: data }),
 
-  // Plugin connection test
+  // Plugin connection test & v2.0 remote optimization controls
   testPluginConnection: (siteId) =>
     fetchApi(`/settings/wp-sites/${siteId}/test-plugin`, { method: "POST" }),
+  getWpPluginSwitches: (siteId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-switches`),
+  updateWpPluginSwitches: (siteId, switches) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-switches`, {
+      method: "POST",
+      body: { switches },
+    }),
+  getWpPluginRedirects: (siteId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-redirects`),
+  saveWpPluginRedirect: (siteId, data) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-redirects`, {
+      method: "POST",
+      body: data,
+    }),
+  deleteWpPluginRedirect: (siteId, ruleId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-redirects/${ruleId}`, {
+      method: "DELETE",
+    }),
+  getWpPlugin404Logs: (siteId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-404-logs`),
+  clearWpPlugin404Logs: (siteId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-404-logs`, {
+      method: "DELETE",
+    }),
+  getWpPluginLlmsPreview: (siteId) =>
+    fetchApi(`/settings/wp-sites/${siteId}/plugin-llms-preview`),
 
   // ===== Keyword Planner (Sprint 14) =====
   kwResearch: (data) =>
