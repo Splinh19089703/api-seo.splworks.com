@@ -525,6 +525,7 @@ function AiProviderSection() {
 
   // Smart Routing options (A6)
   const textRoutingModes = [
+    { id: "paid-smart", label: "⚡ Paid-Smart 3 Tầng (Đề xuất)", desc: "Flash-Lite / DeepSeek V3 / Gemini Flash — ~110đ text/bài, không lo 429 khi chạy Batch", badge: "🏆 ~$0.004" },
     { id: "auto-free", label: "✨ Auto-Free", desc: "Gemini free → OpenRouter free → OpenAI", badge: "🟢 FREE" },
     { id: "gemini", label: "💎 Gemini", desc: "Chỉ dùng Gemini API", badge: "🟢" },
     { id: "openai", label: "🟢 OpenAI", desc: "Chỉ dùng OpenAI", badge: "💰" },
@@ -678,25 +679,27 @@ function AiProviderSection() {
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, fontSize: 12 }}>
           <div>
-            <div style={{ color: "var(--text-muted)" }}>1 bài (2500 từ)</div>
-            <div style={{ fontWeight: 600, color: currentTextRouting === "auto-free" || currentTextRouting === "gemini" ? "var(--accent-green)" : "#f59e0b" }}>
-              {currentTextRouting === "auto-free" || currentTextRouting === "gemini" ? "~$0.00" : currentTextRouting === "openrouter" ? "~$0.00" : "~$0.01"}
+            <div style={{ color: "var(--text-muted)" }}>1 bài Text (2500 từ)</div>
+            <div style={{ fontWeight: 600, color: currentTextRouting === "auto-free" ? "var(--accent-green)" : "#f59e0b" }}>
+              {currentTextRouting === "auto-free" ? "~$0.00 (Free quota)" : currentTextRouting === "paid-smart" ? "~$0.004 (~110đ)" : "~$0.01 (~255đ)"}
             </div>
           </div>
           <div>
-            <div style={{ color: "var(--text-muted)" }}>10 bài bulk</div>
-            <div style={{ fontWeight: 600, color: currentTextRouting === "auto-free" || currentTextRouting === "gemini" ? "var(--accent-green)" : "#f59e0b" }}>
-              {currentTextRouting === "auto-free" || currentTextRouting === "gemini" ? "~$0.00" : currentTextRouting === "openrouter" ? "~$0.00" : "~$0.10"}
+            <div style={{ color: "var(--text-muted)" }}>24 bài Retainer (Text)</div>
+            <div style={{ fontWeight: 600, color: currentTextRouting === "auto-free" ? "var(--accent-green)" : "#f59e0b" }}>
+              {currentTextRouting === "auto-free" ? "~$0.00" : currentTextRouting === "paid-smart" ? "~$0.10 (~2.600đ)" : "~$0.24 (~6.100đ)"}
             </div>
           </div>
           <div>
-            <div style={{ color: "var(--text-muted)" }}>10 bài + ảnh AI</div>
-            <div style={{ fontWeight: 600, color: ["auto-best", "auto-free", "gemini", "google-search"].includes(currentImageRouting) ? "var(--accent-green)" : "#f59e0b" }}>
+            <div style={{ color: "var(--text-muted)" }}>24 bài Full + Ảnh AI</div>
+            <div style={{ fontWeight: 600, color: ["auto-free", "google-search"].includes(currentImageRouting) && currentTextRouting === "auto-free" ? "var(--accent-green)" : "#f59e0b" }}>
               {currentImageRouting === "openai"
-                ? `~$${((1 + currentSectionImageCount) * 0.04 * 10).toFixed(2)}`
+                ? `~$${(((1 + currentSectionImageCount) * 0.04 + 0.01) * 24).toFixed(2)}`
                 : currentImageRouting === "muse" || currentImageRouting === "openrouter"
-                  ? `~$${((1 + currentSectionImageCount) * 0.01 * 10).toFixed(2)}`
-                  : "~$0.00"}
+                  ? `~$${(((1 + currentSectionImageCount) * 0.01 + (currentTextRouting === "paid-smart" ? 0.0043 : 0.01)) * 24).toFixed(2)} (~21k VNĐ)`
+                  : currentTextRouting === "paid-smart"
+                    ? "~$0.10 (~2.6k VNĐ)"
+                    : "~$0.00"}
             </div>
           </div>
         </div>
