@@ -2,6 +2,7 @@ const axios = require("axios");
 const imageStore = require('./image-store');
 const crypto = require('crypto');
 const storage = require('./storage');
+const costTracker = require('./ai-cost-tracker');
 
 class AiService {
   constructor() {
@@ -202,15 +203,18 @@ class AiService {
       this._buildAntiAiFootprintContext(prompt, options) +
       prompt;
 
-    // Smart Routing: use textRouting chain (A2)
+    // Smart Routing: use textRouting chain (A2) + 3-tier task classification (`lite` | `standard` | `flagship`)
+    const taskTier = costTracker.classifyPromptTier(prompt, options);
     const providers = this._getTextProviderChain(settings, apiKeys);
 
     for (const provider of providers) {
       const keys = apiKeys.filter((k) => k.provider === provider && k.active);
       if (keys.length === 0) continue;
 
-      const config = settings.aiProvider[provider];
-      const model = config?.textModel || this._getDefaultTextModel(provider);
+      const baseConfig = settings.aiProvider?.[provider] || {};
+      const tieredModel = costTracker.resolveTieredTextModel(provider, settings, taskTier);
+      const model = tieredModel || baseConfig?.textModel || this._getDefaultTextModel(provider, settings);
+      const config = { ...baseConfig, textModel: model, _taskTier: taskTier };
 
       // 1. Kiểm tra Cache (nếu bật cache và không stream)
       let cacheKey = null;
@@ -261,12 +265,19 @@ class AiService {
           if (options && typeof options === "object") {
             options.usedProvider = provider;
             options.usedModel = model;
+            options.taskTier = taskTier;
+            if (this.lastCallUsage) {
+              options.usageCost = this.lastCallUsage;
+            }
           }
           if (key._isSharedPool && (key._forUserId || options?.userId)) {
             const { consumeCredits } = require("../middleware/ai-credit-tracker");
             consumeCredits(key._forUserId || options.userId, "text").catch(() => {});
           }
-          console.log(`[AI] ✅ Text generated via ${provider} (${model})`);
+          const costInfo = this.lastCallUsage
+            ? ` | tier=${taskTier} | tokens=${this.lastCallUsage.totalTokens} | ~${this.lastCallUsage.costVnd}đ ($${this.lastCallUsage.costUsd})`
+            : ` | tier=${taskTier}`;
+          console.log(`[AI] ✅ Text generated via ${provider} (${model})${costInfo}`);
 
           // 2. Lưu kết quả vào Cache nếu thành công
           if (enableCache && !stream && cacheKey && result) {
@@ -319,11 +330,12 @@ class AiService {
   /**
    * Get default text model for a provider
    */
-  _getDefaultTextModel(provider) {
+  _getDefaultTextModel(provider, settings = null) {
+    const isPaidSmart = settings?.aiProvider?.textRouting === "paid-smart";
     const defaults = {
       gemini: "gemini-2.5-flash",
       openai: "gpt-4o-mini",
-      openrouter: "google/gemini-2.5-flash-preview:free",
+      openrouter: isPaidSmart ? "deepseek/deepseek-chat-v3-0324" : "google/gemini-2.5-flash-preview:free",
       omnirouter: "spl",
       ninerouter: "spl",
     };
@@ -333,10 +345,21 @@ class AiService {
   /**
    * Smart Text Provider Chain (A2)
    * Determines provider order based on textRouting setting.
-   * "auto-free" → prioritize free tiers (OmniRouter -> Gemini -> OpenRouter -> OpenAI)
+   * - "paid-smart" → prioritize reliable low-cost paid APIs with 3-tier model routing (OpenRouter -> Gemini -> OpenAI -> OmniRouter)
+   * - "auto-free"  → prioritize free tiers (OmniRouter -> Gemini -> OpenRouter -> OpenAI)
    */
   _getTextProviderChain(settings, apiKeys) {
     const routing = settings.aiProvider?.textRouting;
+
+    // "paid-smart": Escape Google free-tier rate limits — prioritize paid multi-model APIs
+    if (routing === "paid-smart") {
+      const chain = [];
+      if (apiKeys.some(k => k.provider === "openrouter" && k.active)) chain.push("openrouter");
+      if (apiKeys.some(k => k.provider === "gemini" && k.active)) chain.push("gemini");
+      if (apiKeys.some(k => k.provider === "openai" && k.active)) chain.push("openai");
+      if (apiKeys.some(k => (k.provider === "omnirouter" || k.provider === "ninerouter") && k.active)) chain.push("omnirouter");
+      if (chain.length > 0) return chain;
+    }
     
     // "auto-free": prioritize free/high-priority router tiers for text generation
     if (routing === "auto-free" || !routing) {
@@ -1077,6 +1100,14 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
           }
         });
         response.data.on("end", () => {
+          this.lastCallUsage = costTracker.recordTextUsage({
+            provider: "gemini",
+            model,
+            taskTier: config._taskTier || "standard",
+            inputTokens: costTracker.estimateTokens(prompt),
+            outputTokens: costTracker.estimateTokens(fullText),
+            estimated: true,
+          });
           res.write(`data: [DONE]\n\n`);
           res.end();
           resolve(fullText);
@@ -1094,11 +1125,23 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
       { timeout: (config.timeout || 180) * 1000 },
     );
 
-    return response.data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const textOut = response.data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const meta = response.data.usageMetadata || {};
+    this.lastCallUsage = costTracker.recordTextUsage({
+      provider: "gemini",
+      model,
+      taskTier: config._taskTier || "standard",
+      inputTokens: meta.promptTokenCount || costTracker.estimateTokens(prompt),
+      outputTokens: meta.candidatesTokenCount || costTracker.estimateTokens(textOut),
+      estimated: !meta.promptTokenCount,
+    });
+
+    return textOut;
   }
 
   async _callOpenAI(apiKey, prompt, config, stream, res) {
     const model = config.textModel || "gpt-4o-mini";
+    const safeMaxTokens = Math.min(Number(config.maxTokens) || 16384, 16384);
 
     if (stream && res) {
       const response = await axios.post(
@@ -1108,7 +1151,7 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
           messages: [{ role: "user", content: prompt }],
           stream: true,
           temperature: 0.7,
-          max_tokens: 65536,
+          max_tokens: safeMaxTokens,
         },
         {
           headers: {
@@ -1146,6 +1189,14 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
           }
         });
         response.data.on("end", () => {
+          this.lastCallUsage = costTracker.recordTextUsage({
+            provider: "openai",
+            model,
+            taskTier: config._taskTier || "standard",
+            inputTokens: costTracker.estimateTokens(prompt),
+            outputTokens: costTracker.estimateTokens(fullText),
+            estimated: true,
+          });
           res.write(`data: [DONE]\n\n`);
           res.end();
           resolve(fullText);
@@ -1160,7 +1211,7 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
         model,
         messages: [{ role: "user", content: prompt }],
         temperature: 0.7,
-        max_tokens: 65536,
+        max_tokens: safeMaxTokens,
       },
       {
         headers: { Authorization: `Bearer ${apiKey}` },
@@ -1168,7 +1219,18 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
       },
     );
 
-    return response.data.choices?.[0]?.message?.content || "";
+    const textOut = response.data.choices?.[0]?.message?.content || "";
+    const usage = response.data.usage || {};
+    this.lastCallUsage = costTracker.recordTextUsage({
+      provider: "openai",
+      model,
+      taskTier: config._taskTier || "standard",
+      inputTokens: usage.prompt_tokens || costTracker.estimateTokens(prompt),
+      outputTokens: usage.completion_tokens || costTracker.estimateTokens(textOut),
+      estimated: !usage.prompt_tokens,
+    });
+
+    return textOut;
   }
 
   async _callOpenRouter(apiKey, prompt, config, stream, res) {
@@ -1218,6 +1280,14 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
           }
         });
         response.data.on("end", () => {
+          this.lastCallUsage = costTracker.recordTextUsage({
+            provider: "openrouter",
+            model,
+            taskTier: config._taskTier || "standard",
+            inputTokens: costTracker.estimateTokens(prompt),
+            outputTokens: costTracker.estimateTokens(fullText),
+            estimated: true,
+          });
           res.write(`data: [DONE]\n\n`);
           res.end();
           resolve(fullText);
@@ -1239,7 +1309,19 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
       },
     );
 
-    return response.data.choices?.[0]?.message?.content || "";
+    const textOut = response.data.choices?.[0]?.message?.content || "";
+    const usage = response.data.usage || {};
+    this.lastCallUsage = costTracker.recordTextUsage({
+      provider: "openrouter",
+      model,
+      taskTier: config._taskTier || "standard",
+      inputTokens: usage.prompt_tokens || costTracker.estimateTokens(prompt),
+      outputTokens: usage.completion_tokens || costTracker.estimateTokens(textOut),
+      nativeCostUsd: typeof usage.cost === "number" ? usage.cost : null,
+      estimated: !usage.prompt_tokens,
+    });
+
+    return textOut;
   }
 
   async _callOmniRouter(apiKey, prompt, config, stream, res) {
@@ -1400,9 +1482,18 @@ Return ONLY the final English image prompt (1 single paragraph, 70-110 words), n
     const markImageSuccess = (key, provider, model) => {
       this.lastUsedImageProvider = provider;
       this.lastUsedImageModel = model;
+      const isFreeTierMode = routingMode === "auto-free" || provider === "google-search";
+      const imgUsage = costTracker.recordImageUsage({
+        provider,
+        model,
+        imageType,
+        isFreeKey: isFreeTierMode,
+      });
+      this.lastImageUsage = imgUsage;
       if (options && typeof options === "object") {
         options.usedImageProvider = provider;
         options.usedImageModel = model;
+        options.imageUsageCost = imgUsage;
       }
       if (key?._isSharedPool && (key._forUserId || options?.userId)) {
         try {

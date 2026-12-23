@@ -4,6 +4,7 @@ const axios = require("axios");
 const storage = require("../services/storage");
 const wpService = require("../services/wp-service");
 const aiService = require("../services/ai-service");
+const costTracker = require("../services/ai-cost-tracker");
 const { getLicenseData } = require("../middleware/license-middleware");
 
 const API_KEY_LIMITS_BY_PLAN = {
@@ -26,6 +27,28 @@ function getApiKeyLimit(license) {
   }
   return API_KEY_LIMITS_BY_PLAN[license?.plan] ?? 0;
 }
+
+// GET AI Token & USD/VND Cost Report (Admin margin & retainer cost tracking)
+router.get("/cost-report", async (req, res) => {
+  try {
+    if (!requireAdmin(req, res)) return;
+    const report = await costTracker.getCostReport();
+    res.json(report);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST Reset in-memory session cost counter
+router.post("/cost-report/reset", async (req, res) => {
+  try {
+    if (!requireAdmin(req, res)) return;
+    costTracker.resetSessionCostSummary();
+    res.json({ success: true, report: await costTracker.getCostReport() });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
 // GET settings
 router.get("/", async (req, res) => {
